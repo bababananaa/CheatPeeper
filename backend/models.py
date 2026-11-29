@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, String, Integer
+from sqlalchemy import Boolean, DateTime, String, Integer, ForeignKey
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 class Base(DeclarativeBase):
@@ -22,3 +22,13 @@ class User(Base):
     verification_code_hash: Mapped[str | None] = mapped_column(String(250))
     verification_code_expires: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     verification_attempts: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class GazeFlag(Base):
+    __tablename__ = "gaze_flags"
+    id:              Mapped[int]      = mapped_column(Integer, primary_key=True)
+    user_id:         Mapped[int]      = mapped_column(Integer, ForeignKey("users.id"))
+    exam_session_id: Mapped[str]      = mapped_column(String(100))
+    direction:       Mapped[str]      = mapped_column(String(20))
+    duration_ms:     Mapped[int]      = mapped_column(Integer)
+    flagged_at:      Mapped[datetime] = mapped_column(DateTime(timezone=True))
