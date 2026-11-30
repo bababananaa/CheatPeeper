@@ -10,10 +10,7 @@
     "test": "vitest"
   },
   "dependencies": {
-<<<<<<< HEAD
     "@mediapipe/tasks-vision": "^1.2.3",
-=======
->>>>>>> a3b55dc (chore(frontend): set up Vite, React, TypeScript, and Tailwind)
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
