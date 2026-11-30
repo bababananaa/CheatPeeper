@@ -197,3 +197,10 @@ class StudentResultDetail(StudentResult):
     answers: list[int | None] | None  # null until submitted
     flags: list[FlagResult]
     alerts: list[AlertResult]
+
+
+# an alert in an exam-wide list, saying which student it's about
+class ExamAlert(AlertResult):
+    exam_session_id: int
+    student_id: int
+    username: str

@@ -7,7 +7,7 @@ from auth import require_teacher
 from database import get_db
 from exams import get_own_exam
 from models import Alert, Exam, ExamSession, GazeFlag, User
-from schemas import StudentResult, StudentResultDetail
+from schemas import ExamAlert, StudentResult, StudentResultDetail
 from student import session_status
 
 router = APIRouter(prefix="/exams", tags=["review"])
@@ -66,3 +66,30 @@ def get_result(exam_id: int, student_id: int, teacher: User = Depends(require_te
         flags=flags,
         alerts=alerts,
     )
+
+
+def alerts_for_exam(db: Session, exam_id: int) -> list[ExamAlert]:
+    query = (
+        select(Alert, User)
+        .join(ExamSession, Alert.exam_session_id == ExamSession.id)
+        .join(User, ExamSession.student_id == User.id)
+        .where(ExamSession.exam_id == exam_id)
+        .order_by(Alert.id)
+    )
+    return [
+        ExamAlert(
+            id=alert.id,
+            flag_count=alert.flag_count,
+            created_at=alert.created_at,
+            exam_session_id=alert.exam_session_id,
+            student_id=student.id,
+            username=student.username,
+        )
+        for alert, student in db.execute(query)
+    ]
+
+
+@router.get("/{exam_id}/alerts", response_model=list[ExamAlert])
+def list_alerts(exam_id: int, teacher: User = Depends(require_teacher), db: Session = Depends(get_db)):
+    exam = get_own_exam(db, exam_id, teacher)
+    return alerts_for_exam(db, exam.id)

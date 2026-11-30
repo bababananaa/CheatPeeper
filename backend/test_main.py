@@ -758,3 +758,27 @@ def test_review_shows_which_attempts_are_flagged():
     send_flags(student, session_id, 1)
     assert get_results(teacher, exam_id).json()[0]["alert_count"] == 1
     assert [alert["flag_count"] for alert in get_detail(teacher, exam_id).json()["alerts"]] == [3]
+
+
+def get_alerts(headers, exam_id):
+    return client.get(f"/exams/{exam_id}/alerts", headers=headers)
+
+
+def test_teacher_can_list_an_exams_alerts():
+    teacher, student, exam_id, session_id = exam_in_progress()
+    assert get_alerts(teacher, exam_id).json() == []
+
+    send_flags(student, session_id, 3)
+    alert = get_alerts(teacher, exam_id).json()[0]
+    assert (alert["student_id"], alert["username"]) == (2, OTHER_USER["username"])
+    assert (alert["exam_session_id"], alert["flag_count"]) == (session_id, 3)
+
+    # alerts from this exam don't show up under another one
+    other_exam = client.post("/exams", json=open_exam(), headers=teacher).json()["id"]
+    assert get_alerts(teacher, other_exam).json() == []
+
+
+def test_alerts_are_only_for_the_exams_teacher():
+    _, student, exam_id = assigned_student()
+    assert get_alerts(student, exam_id).status_code == 403
+    assert get_alerts(another_teacher(), exam_id).status_code == 404
