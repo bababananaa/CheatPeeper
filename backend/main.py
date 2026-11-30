@@ -17,8 +17,8 @@ from auth import (
     set_verification_code,
 )
 from database import engine, get_db
-from models import User
-from schemas import ResendCode, Token, UserCreate, UserResponse, VerifyEmail
+from models import User, GazeFlag
+from schemas import ResendCode, Token, UserCreate, UserResponse, VerifyEmail, GazeFlagCreate
 from security import hash_password
 
 app = FastAPI()
@@ -156,3 +156,11 @@ def get_user(user_id: int, db: Session = Depends(get_db)):
         )
 
     return user
+
+
+@app.post("/gaze/flag", status_code=status.HTTP_201_CREATED)
+def create_gaze_flag(data: GazeFlagCreate, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    flag = GazeFlag(user_id=current_user.id, **data.model_dump())
+    db.add(flag)
+    db.commit()
+    return {"detail": "ok"}

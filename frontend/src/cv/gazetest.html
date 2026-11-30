@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>CheatPeeper — Gaze Test</title>
+  <style>
+    body { margin: 0; background: #111; color: #fff; font-family: system-ui, sans-serif; display: flex; gap: 20px; padding: 20px; }
+    canvas { border-radius: 8px; display: block; }
+    #log { width: 320px; }
+    #log h2 { margin: 0 0 10px; font-size: 16px; color: #aaa; }
+    #flags { list-style: none; margin: 0; padding: 0; }
+    #flags li { background: #1f1f1f; border-left: 4px solid #ef4444; margin-bottom: 6px; padding: 8px 10px; border-radius: 4px; font-size: 13px; font-family: monospace; }
+    #status { margin-bottom: 12px; font-size: 18px; font-weight: bold; }
+  </style>
+</head>
+<body>
+
+<canvas id="canvas"></canvas>
+
+<div id="log">
+  <div id="status">⏳ Loading model…</div>
+  <h2>FLAGS</h2>
+  <ul id="flags"></ul>
+</div>
+
+<script type="module">
+import { FaceLandmarker, FilesetResolver }
+  from 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@latest/+esm'
+
+// ── Landmark indices ──────────────────────────────────────────────────────
+const L_IRIS  = 468, R_IRIS  = 473
+const L_EYE_L = 33,  L_EYE_R = 133
+const L_EYE_T = 159, L_EYE_B = 145
+
+// ── Tune these if you're getting too many false positives ─────────────────
+const H_LOW  = 0.38   // iris ratio below this = looking left
+const H_HIGH = 0.62   // iris ratio above this = looking right
+const V_LOW  = 0.30   // iris ratio below this = looking down
+const V_HIGH = 0.70   // above this = looking up
+const AWAY_MS = 2000  // ms of continuous looking-away before a flag fires
+
+// ── State ─────────────────────────────────────────────────────────────────
+let awayStart = null
+let flagged   = false
+
+// ── Boot ──────────────────────────────────────────────────────────────────
+const statusEl = document.getElementById('status')
+const flagList = document.getElementById('flags')
+const canvas   = document.getElementById('canvas')
+const ctx      = canvas.getContext('2d')
+
+statusEl.textContent = '⏳ Loading model…'
+
+const vision = await FilesetResolver.forVisionTasks(
+  'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@latest/wasm'
+)
+const landmarker = await FaceLandmarker.createFromOptions(vision, {
+  baseOptions: {
+    modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task',
+    delegate: 'GPU',
+  },
+  runningMode: 'VIDEO',
+  numFaces: 1,
+  outputFaceBlendshapes: false,
+})
+
+statusEl.textContent = '📷 Starting camera…'
+
+const stream = await navigator.mediaDevices.getUserMedia({ video: { width: 1280, height: 720 } })
+const video  = document.createElement('video')
+video.srcObject = stream
+video.muted = true
+video.playsInline = true
+await video.play()
+
+canvas.width  = video.videoWidth
+canvas.height = video.videoHeight
+
+statusEl.textContent = '✅ Running'
+
+// ── Main loop ─────────────────────────────────────────────────────────────
+function loop() {
+  const result = landmarker.detectForVideo(video, performance.now())
+  const lms    = result.faceLandmarks[0]
+
+  ctx.drawImage(video, 0, 0)
+
+  let direction
+
+  if (!lms) {
+    direction = 'away'
+    drawBanner(ctx, canvas.width, 'NO FACE DETECTED', '#ef4444')
+  } else {
+    direction = getGaze(lms)
+    const ok  = direction === 'center'
+
+    drawBox(ctx, lms, canvas.width, canvas.height, ok)
+    drawIrises(ctx, lms, canvas.width, canvas.height)
+    drawBanner(ctx, canvas.width,
+      ok ? '✓ LOOKING AT SCREEN' : `✗ LOOKING ${direction.toUpperCase()}`,
+      ok ? '#22c55e' : '#ef4444'
+    )
+  }
+
+  // Flag logic
+  const now = Date.now()
+  if (direction !== 'center') {
+    if (awayStart === null) { awayStart = now; flagged = false }
+    else if (!flagged && now - awayStart >= AWAY_MS) {
+      flagged = true
+      addFlag(direction, now - awayStart)
+    }
+  } else {
+    awayStart = null
+    flagged   = false
+  }
+
+  if (lms) {
+    const eyeW   = lms[L_EYE_R].x - lms[L_EYE_L].x
+    const hRatio = ((lms[L_IRIS].x - lms[L_EYE_L].x) / eyeW).toFixed(2)
+    const eyeH   = lms[L_EYE_B].y - lms[L_EYE_T].y
+    const vRatio = ((lms[L_IRIS].y - lms[L_EYE_T].y) / eyeH).toFixed(2)
+    ctx.fillStyle = '#fff'
+    ctx.font = '14px monospace'
+    ctx.fillText(`hRatio: ${hRatio}  vRatio: ${vRatio}`, 12, 65)
+  }
+
+  requestAnimationFrame(loop)
+}
+
+loop()
+
+// ── Gaze calculation ──────────────────────────────────────────────────────
+function getGaze(lms) {
+  const eyeW   = lms[L_EYE_R].x - lms[L_EYE_L].x
+  const hRatio = (lms[L_IRIS].x - lms[L_EYE_L].x) / eyeW
+  const eyeH   = lms[L_EYE_B].y - lms[L_EYE_T].y
+  const vRatio = (lms[L_IRIS].y - lms[L_EYE_T].y) / eyeH
+
+  if (hRatio < H_LOW)  return 'left'
+  if (hRatio > H_HIGH) return 'right'
+  if (vRatio < V_LOW)  return 'down'
+  if (vRatio > V_HIGH) return 'up'
+  return 'center'
+}
+
+// ── Drawing ───────────────────────────────────────────────────────────────
+function drawBox(ctx, lms, w, h, ok) {
+  const xs = lms.map(p => p.x * w), ys = lms.map(p => p.y * h)
+  ctx.strokeStyle = ok ? '#22c55e' : '#ef4444'
+  ctx.lineWidth   = 3
+  ctx.strokeRect(
+    Math.min(...xs), Math.min(...ys),
+    Math.max(...xs) - Math.min(...xs),
+    Math.max(...ys) - Math.min(...ys)
+  )
+}
+
+function drawIrises(ctx, lms, w, h) {
+  for (const idx of [L_IRIS, R_IRIS]) {
+    ctx.beginPath()
+    ctx.arc(lms[idx].x * w, lms[idx].y * h, 5, 0, Math.PI * 2)
+    ctx.fillStyle = '#facc15'
+    ctx.fill()
+  }
+}
+
+function drawBanner(ctx, w, text, color) {
+  ctx.fillStyle = 'rgba(0,0,0,0.6)'
+  ctx.fillRect(0, 0, w, 44)
+  ctx.fillStyle = color
+  ctx.font = 'bold 22px system-ui, sans-serif'
+  ctx.fillText(text, 12, 30)
+}
+
+// ── Flag list ─────────────────────────────────────────────────────────────
+function addFlag(direction, durationMs) {
+  const ts = new Date().toLocaleTimeString()
+  const li = document.createElement('li')
+  li.textContent = `${ts} — looked ${direction} for ${(durationMs/1000).toFixed(1)}s`
+  flagList.prepend(li)
+  console.log('[FLAG]', ts, direction, durationMs + 'ms')
+}
+</script>
+</body>
+</html>

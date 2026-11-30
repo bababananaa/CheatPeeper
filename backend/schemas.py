@@ -42,3 +42,10 @@ class VerifyEmail(BaseModel):
 
 class ResendCode(BaseModel):
     email: LowerEmail
+
+
+class GazeFlagCreate(BaseModel):
+    exam_session_id: str
+    direction: str
+    duration_ms: int
+    flagged_at: str
