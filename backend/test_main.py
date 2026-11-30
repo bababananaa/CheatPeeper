@@ -1,5 +1,6 @@
 import os
 import tempfile
+from datetime import datetime, timedelta, timezone
 
 # point the app at a throwaway SQLite db before anything loads backend/.env
 # (load_dotenv doesn't override variables that are already set)
@@ -10,6 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import mailer
+import make_teacher
 from database import SessionLocal, engine
 from main import app
 from models import Base, User
@@ -94,6 +96,29 @@ def test_login():
     assert client.post("/auth/login", data=USER).status_code == 200
 
 
+def test_reject_wrong_password():
+    signup_and_verify()
+    response = client.post("/auth/login", data={**USER, "password": "wrongpassword"})
+    assert response.status_code == 401
+    assert "access_token" not in response.json()
+
+
+def test_reject_expired_code():
+    client.post("/users", json=USER)
+
+    # backdate the expiry so the test doesn't have to wait for it
+    with SessionLocal() as db:
+        db.get(User, 1).verification_code_expires = datetime.now(timezone.utc) - timedelta(minutes=1)
+        db.commit()
+
+    # the code itself is right, so only the expiry can be why it fails
+    response = client.post("/auth/verify-email", json={"email": USER["email"], "code": sent_codes[USER["email"]]})
+    assert response.status_code == 400
+
+    with SessionLocal() as db:
+        assert not db.get(User, 1).is_verified
+
+
 def test_get_me():
     assert client.get("/users/me", headers=auth_header()).status_code == 200
 
@@ -103,12 +128,6 @@ def test_get_user():
 
 
 OTHER_USER = {"username": "sam", "email": "sam@ufl.edu", "password": "password123"}
-
-
-def make_teacher(user_id):
-    with SessionLocal() as db:
-        db.get(User, user_id).role = "teacher"
-        db.commit()
 
 
 # looking up your own account is covered by test_get_user above
@@ -123,8 +142,33 @@ def test_student_cannot_look_up_others(user_id):
 def test_teacher_can_look_up_others(user_id, expected_status):
     headers = auth_header()
     client.post("/users", json=OTHER_USER)
-    make_teacher(1)
+    make_teacher.main([USER["email"]])
     assert client.get(f"/users/{user_id}", headers=headers).status_code == expected_status
+
+
+def get_role(user_id):
+    with SessionLocal() as db:
+        return db.get(User, user_id).role
+
+
+def test_make_teacher_ignores_email_case():
+    signup_and_verify()
+    make_teacher.main(["AVA@UFL.EDU"])
+    assert get_role(1) == "teacher"
+
+
+def test_make_teacher_rejects_unverified_user():
+    client.post("/users", json=USER)
+
+    with pytest.raises(SystemExit, match="verified"):
+        make_teacher.main([USER["email"]])
+
+    assert get_role(1) == "student"
+
+
+def test_make_teacher_rejects_unknown_email():
+    with pytest.raises(SystemExit, match="No user"):
+        make_teacher.main(["nobody@ufl.edu"])
 
 
 FLAG = {
