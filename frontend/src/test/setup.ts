@@ -10,4 +10,5 @@ import { afterEach, vi } from 'vitest'
 afterEach(() => {
   cleanup() // remove whatever the test drew on the fake page
   vi.unstubAllGlobals() // put back the real fetch() if a test replaced it
+  sessionStorage.clear() // each test starts with no remembered token
 })
