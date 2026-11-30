@@ -11,6 +11,10 @@ import NotFoundPage from './pages/NotFoundPage.tsx'
 import PlaceholderPage from './pages/PlaceholderPage.tsx'
 import SignupPage from './pages/SignupPage.tsx'
 import VerifyEmailPage from './pages/VerifyEmailPage.tsx'
+import CreateExamPage from './pages/teacher/CreateExamPage.tsx'
+import EditExamPage from './pages/teacher/EditExamPage.tsx'
+import ExamDetailPage from './pages/teacher/ExamDetailPage.tsx'
+import TeacherDashboardPage from './pages/teacher/TeacherDashboardPage.tsx'
 
 export default function App() {
   return (
@@ -26,11 +30,34 @@ export default function App() {
             path="/teacher"
             element={
               <RequireAuth role="teacher">
-                <PlaceholderPage
-                  title="Teacher home"
-                  subtitle="Exam setup arrives with Part 1"
-                  message="Your account has the teacher role. Exam management will appear here once the backend part is merged."
-                />
+                <TeacherDashboardPage />
+              </RequireAuth>
+            }
+          />
+
+          <Route
+            path="/teacher/exams/new"
+            element={
+              <RequireAuth role="teacher">
+                <CreateExamPage />
+              </RequireAuth>
+            }
+          />
+
+          <Route
+            path="/teacher/exams/:examId"
+            element={
+              <RequireAuth role="teacher">
+                <ExamDetailPage />
+              </RequireAuth>
+            }
+          />
+
+          <Route
+            path="/teacher/exams/:examId/edit"
+            element={
+              <RequireAuth role="teacher">
+                <EditExamPage />
               </RequireAuth>
             }
           />
