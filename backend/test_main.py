@@ -1,5 +1,6 @@
 import os
 import tempfile
+from datetime import datetime, timedelta, timezone
 
 # point the app at a throwaway SQLite db before anything loads backend/.env
 # (load_dotenv doesn't override variables that are already set)
@@ -10,9 +11,10 @@ import pytest
 from fastapi.testclient import TestClient
 
 import mailer
-from database import engine
+import make_teacher
+from database import SessionLocal, engine
 from main import app
-from models import Base
+from models import Base, User
 
 client = TestClient(app)
 
@@ -60,6 +62,23 @@ def test_create_user():
     assert client.post("/users", json=USER).status_code == 201
 
 
+@pytest.mark.parametrize("email", [
+    "ava@gmail.com",
+    "ava@fakeufl.edu",
+    "ava@ufl.edu.example.com",
+    "ava@cise.ufl.edu",
+])
+def test_reject_non_ufl_email(email):
+    response = client.post("/users", json={**USER, "email": email})
+    assert response.status_code == 422
+
+
+def test_ufl_email_is_not_case_sensitive():
+    response = client.post("/users", json={**USER, "email": "AVA@UFL.EDU"})
+    assert response.status_code == 201
+    assert response.json()["email"] == "ava@ufl.edu"
+
+
 def test_verify_email():
     client.post("/users", json=USER)
     response = client.post("/auth/verify-email", json={"email": USER["email"], "code": sent_codes[USER["email"]]})
@@ -77,9 +96,100 @@ def test_login():
     assert client.post("/auth/login", data=USER).status_code == 200
 
 
+def test_reject_wrong_password():
+    signup_and_verify()
+    response = client.post("/auth/login", data={**USER, "password": "wrongpassword"})
+    assert response.status_code == 401
+    assert "access_token" not in response.json()
+
+
+def test_reject_expired_code():
+    client.post("/users", json=USER)
+
+    # backdate the expiry so the test doesn't have to wait for it
+    with SessionLocal() as db:
+        db.get(User, 1).verification_code_expires = datetime.now(timezone.utc) - timedelta(minutes=1)
+        db.commit()
+
+    # the code itself is right, so only the expiry can be why it fails
+    response = client.post("/auth/verify-email", json={"email": USER["email"], "code": sent_codes[USER["email"]]})
+    assert response.status_code == 400
+
+    with SessionLocal() as db:
+        assert not db.get(User, 1).is_verified
+
+
 def test_get_me():
     assert client.get("/users/me", headers=auth_header()).status_code == 200
 
 
 def test_get_user():
     assert client.get("/users/1", headers=auth_header()).status_code == 200
+
+
+OTHER_USER = {"username": "sam", "email": "sam@ufl.edu", "password": "password123"}
+
+
+# looking up your own account is covered by test_get_user above
+@pytest.mark.parametrize("user_id", [2, 999])
+def test_student_cannot_look_up_others(user_id):
+    headers = auth_header()
+    client.post("/users", json=OTHER_USER)
+    assert client.get(f"/users/{user_id}", headers=headers).status_code == 403
+
+
+@pytest.mark.parametrize("user_id, expected_status", [(2, 200), (999, 404)])
+def test_teacher_can_look_up_others(user_id, expected_status):
+    headers = auth_header()
+    client.post("/users", json=OTHER_USER)
+    make_teacher.main([USER["email"]])
+    assert client.get(f"/users/{user_id}", headers=headers).status_code == expected_status
+
+
+def get_role(user_id):
+    with SessionLocal() as db:
+        return db.get(User, user_id).role
+
+
+def test_make_teacher_ignores_email_case():
+    signup_and_verify()
+    make_teacher.main(["AVA@UFL.EDU"])
+    assert get_role(1) == "teacher"
+
+
+def test_make_teacher_rejects_unverified_user():
+    client.post("/users", json=USER)
+
+    with pytest.raises(SystemExit, match="verified"):
+        make_teacher.main([USER["email"]])
+
+    assert get_role(1) == "student"
+
+
+def test_make_teacher_rejects_unknown_email():
+    with pytest.raises(SystemExit, match="No user"):
+        make_teacher.main(["nobody@ufl.edu"])
+
+
+FLAG = {
+    "exam_session_id": "exam-1",
+    "direction": "left",
+    "duration_ms": 2000,
+    "flagged_at": "2026-01-01T12:00:00.000Z",
+}
+
+
+def test_create_gaze_flag():
+    response = client.post("/gaze/flag", json=FLAG, headers=auth_header())
+    assert response.status_code == 201
+
+
+@pytest.mark.parametrize("field, value", [
+    ("exam_session_id", ""),
+    ("direction", "center"),
+    ("duration_ms", -1),
+    ("flagged_at", "2026-01-01T12:00:00"),
+])
+def test_reject_bad_gaze_flag(field, value):
+    response = client.post("/gaze/flag", json={**FLAG, field: value}, headers=auth_header())
+    assert response.status_code == 422

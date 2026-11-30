@@ -145,8 +145,15 @@ def read_current_user(current_user: User = Depends(get_current_user)):
     return current_user
 
 
-@app.get("/users/{user_id}", response_model=UserResponse, dependencies=[Depends(get_current_user)])
-def get_user(user_id: int, db: Session = Depends(get_db)):
+@app.get("/users/{user_id}", response_model=UserResponse)
+def get_user(user_id: int, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    # checked before the lookup so students can't tell which ids exist
+    if current_user.id != user_id and current_user.role != "teacher":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Not allowed to view this user"
+        )
+
     user = db.get(User, user_id)
 
     if user is None:

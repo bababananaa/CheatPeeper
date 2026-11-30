@@ -1,6 +1,6 @@
-from typing import Annotated
+from typing import Annotated, Literal
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, EmailStr, Field
+from pydantic import AfterValidator, AwareDatetime, BaseModel, ConfigDict, EmailStr, Field
 
 
 # stored lowercase so emails aren't case-sensitive
@@ -45,7 +45,7 @@ class ResendCode(BaseModel):
 
 
 class GazeFlagCreate(BaseModel):
-    exam_session_id: str
-    direction: str
-    duration_ms: int
-    flagged_at: str
+    exam_session_id: str = Field(min_length=1, max_length=100)
+    direction: Literal["left", "right", "down", "away"]
+    duration_ms: int = Field(ge=0)
+    flagged_at: AwareDatetime
