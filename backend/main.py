@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
 
 import mailer
+from alerts import check_for_alert
 from auth import (
     authenticate_user,
     check_verification_code,
@@ -19,6 +20,7 @@ from auth import (
 from database import engine, get_db
 from exams import router as exams_router
 from models import User, GazeFlag
+from review import router as review_router
 from schemas import ResendCode, Token, UserCreate, UserResponse, VerifyEmail, GazeFlagCreate
 from security import hash_password
 from student import require_open_session, router as student_router
@@ -38,6 +40,7 @@ app.add_middleware(
 
 app.include_router(exams_router)
 app.include_router(student_router)
+app.include_router(review_router)
 
 @app.get("/")
 def home():
@@ -176,5 +179,6 @@ def create_gaze_flag(data: GazeFlagCreate, current_user: User = Depends(get_curr
 
     flag = GazeFlag(user_id=current_user.id, **data.model_dump())
     db.add(flag)
+    check_for_alert(db, data.exam_session_id)
     db.commit()
     return {"detail": "ok"}
