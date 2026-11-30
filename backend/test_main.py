@@ -748,3 +748,13 @@ def test_rejected_flags_do_not_raise_alerts():
 
     assert send_flag(student, session_id).status_code == 409
     assert alert_counts() == []
+
+
+def test_review_shows_which_attempts_are_flagged():
+    teacher, student, exam_id, session_id = exam_in_progress()
+    send_flags(student, session_id, 2)
+    assert get_results(teacher, exam_id).json()[0]["alert_count"] == 0
+
+    send_flags(student, session_id, 1)
+    assert get_results(teacher, exam_id).json()[0]["alert_count"] == 1
+    assert [alert["flag_count"] for alert in get_detail(teacher, exam_id).json()["alerts"]] == [3]

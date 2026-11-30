@@ -171,6 +171,7 @@ class StudentResult(BaseModel):
     score: int | None  # null until submitted
     question_count: int
     flag_count: int
+    alert_count: int  # above 0 means this attempt is flagged for review
 
 
 class FlagResult(BaseModel):
@@ -182,8 +183,17 @@ class FlagResult(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+class AlertResult(BaseModel):
+    id: int
+    flag_count: int
+    created_at: UtcOutput
+
+    model_config = ConfigDict(from_attributes=True)
+
+
 # everything about one student's attempt; includes correct answers, so teacher only
 class StudentResultDetail(StudentResult):
     questions: list[QuestionData]
     answers: list[int | None] | None  # null until submitted
     flags: list[FlagResult]
+    alerts: list[AlertResult]

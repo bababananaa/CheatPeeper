@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 from auth import require_teacher
 from database import get_db
 from exams import get_own_exam
-from models import Exam, ExamSession, GazeFlag, User
+from models import Alert, Exam, ExamSession, GazeFlag, User
 from schemas import StudentResult, StudentResultDetail
 from student import session_status
 
@@ -15,6 +15,8 @@ router = APIRouter(prefix="/exams", tags=["review"])
 
 def build_result(db: Session, exam: Exam, session: ExamSession, student: User) -> StudentResult:
     flag_count = db.scalar(select(func.count()).where(GazeFlag.exam_session_id == session.id))
+
+    alert_count = db.scalar(select(func.count()).where(Alert.exam_session_id == session.id))
 
     return StudentResult(
         student_id=student.id,
@@ -26,6 +28,7 @@ def build_result(db: Session, exam: Exam, session: ExamSession, student: User) -
         score=session.score,
         question_count=len(exam.questions),
         flag_count=flag_count,
+        alert_count=alert_count,
     )
 
 
@@ -54,9 +57,12 @@ def get_result(exam_id: int, student_id: int, teacher: User = Depends(require_te
         select(GazeFlag).where(GazeFlag.exam_session_id == session.id).order_by(GazeFlag.id)
     ).all()
 
+    alerts = db.scalars(select(Alert).where(Alert.exam_session_id == session.id).order_by(Alert.id)).all()
+
     return StudentResultDetail(
         **build_result(db, exam, session, db.get(User, student_id)).model_dump(),
         questions=exam.questions,
         answers=session.answers,
         flags=flags,
+        alerts=alerts,
     )
