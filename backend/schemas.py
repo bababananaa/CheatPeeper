@@ -133,9 +133,12 @@ class AssignedStudent(BaseModel):
 
     model_config = ConfigDict(from_attributes=True)
 
+SessionStatus = Literal["not_started", "in_progress", "submitted"]
+
+
 # an assigned exam as the student sees it in their list; no questions yet
 class StudentExam(ExamSummary):
-    status: Literal["not_started", "in_progress", "submitted"]
+    status: SessionStatus
 
 
 # deliberately has no correct_choice, so the answers are never sent to students
@@ -156,3 +159,48 @@ class StartedExam(BaseModel):
 # one entry per question, in order: the position of the chosen choice, or null if skipped
 class SubmitAnswers(BaseModel):
     answers: list[StrictInt | None]
+
+# one assigned student's progress, for the exam's teacher
+class StudentResult(BaseModel):
+    student_id: int
+    username: str
+    email: EmailStr
+    status: SessionStatus
+    started_at: UtcOutput | None
+    submitted_at: UtcOutput | None
+    score: int | None  # null until submitted
+    question_count: int
+    flag_count: int
+    alert_count: int  # above 0 means this attempt is flagged for review
+
+
+class FlagResult(BaseModel):
+    direction: str
+    duration_ms: int
+    flagged_at: UtcOutput  # from the student's browser
+    received_at: UtcOutput | None  # from the server
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class AlertResult(BaseModel):
+    id: int
+    flag_count: int
+    created_at: UtcOutput
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+# everything about one student's attempt; includes correct answers, so teacher only
+class StudentResultDetail(StudentResult):
+    questions: list[QuestionData]
+    answers: list[int | None] | None  # null until submitted
+    flags: list[FlagResult]
+    alerts: list[AlertResult]
+
+
+# an alert in an exam-wide list, saying which student it's about
+class ExamAlert(AlertResult):
+    exam_session_id: int
+    student_id: int
+    username: str

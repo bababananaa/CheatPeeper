@@ -9,14 +9,16 @@ os.environ["JWT_SECRET_KEY"] = "test-secret-key-that-is-long-enough-for-hs256"
 
 import pytest
 from fastapi.testclient import TestClient
+from fastapi import WebSocketDisconnect
 from sqlalchemy import text
 
 import mailer
 import make_teacher
+import review
 import upgrade_gaze_flags
 from database import SessionLocal, engine
 from main import app
-from models import Base, ExamSession, User
+from models import Alert, Base, ExamSession, GazeFlag, User
 
 client = TestClient(app)
 
@@ -601,3 +603,257 @@ def test_upgrade_keeps_old_gaze_flags():
         with engine.begin() as connection:
             connection.execute(text("DROP TABLE IF EXISTS gaze_flags_old"))
 
+
+def get_results(teacher, exam_id):
+    return client.get(f"/exams/{exam_id}/results", headers=teacher)
+
+
+def test_results_follow_the_students_progress():
+    teacher, student, exam_id = assigned_student()
+    result = get_results(teacher, exam_id).json()[0]
+    assert (result["email"], result["status"], result["score"]) == (OTHER_USER["email"], "not_started", None)
+    assert (result["question_count"], result["flag_count"]) == (2, 0)
+
+    session_id = start(student, exam_id).json()["session_id"]
+    send_flag(student, session_id)
+    result = get_results(teacher, exam_id).json()[0]
+    assert (result["status"], result["flag_count"]) == ("in_progress", 1)
+
+    submit(student, exam_id, [1, 1])
+    result = get_results(teacher, exam_id).json()[0]
+    assert (result["status"], result["score"]) == ("submitted", 1)
+    assert result["submitted_at"].endswith("Z")
+
+
+def test_students_cannot_see_results():
+    _, student, exam_id = assigned_student()
+    assert get_results(student, exam_id).status_code == 403
+    assert client.get(f"/exams/{exam_id}/results").status_code == 401
+
+
+# a second teacher, who doesn't own the exam
+def another_teacher():
+    user = {"username": "lee", "email": "lee@ufl.edu", "password": "password123"}
+    headers = other_header(user)
+    make_teacher.main([user["email"]])
+    return headers
+
+
+def test_other_teachers_cannot_see_results():
+    _, _, exam_id = assigned_student()
+    assert get_results(another_teacher(), exam_id).status_code == 404
+
+
+def get_detail(headers, exam_id, student_id=2):
+    return client.get(f"/exams/{exam_id}/results/{student_id}", headers=headers)
+
+
+def test_result_detail_shows_answers_and_flags():
+    teacher, student, exam_id = assigned_student()
+    send_flag(student, start(student, exam_id).json()["session_id"])
+    submit(student, exam_id, [1, None])
+
+    detail = get_detail(teacher, exam_id).json()
+    assert detail["answers"] == [1, None]
+    assert detail["score"] == 1
+    assert detail["questions"] == EXAM["questions"]
+    # the server stamps its own time, whatever the browser claimed
+    received = datetime.fromisoformat(detail["flags"][0]["received_at"])
+    assert datetime.now(timezone.utc) - received < timedelta(minutes=1)
+    assert [(flag["direction"], flag["duration_ms"]) for flag in detail["flags"]] == [("left", 2000)]
+
+
+def test_result_detail_is_only_for_the_exams_teacher():
+    _, student, exam_id = assigned_student()
+    assert get_detail(student, exam_id).status_code == 403
+    assert get_detail(another_teacher(), exam_id).status_code == 404
+
+
+@pytest.mark.parametrize("student_id", [1, 999])
+def test_result_detail_requires_an_assigned_student(student_id):
+    teacher, _, exam_id = assigned_student()
+    assert get_detail(teacher, exam_id, student_id).status_code == 404
+
+
+def test_upgrade_adds_received_at_and_keeps_flags():
+    _, student, exam_id = assigned_student()
+    send_flag(student, start(student, exam_id).json()["session_id"])
+
+    with engine.begin() as connection:
+        connection.execute(text("ALTER TABLE gaze_flags DROP COLUMN received_at"))
+
+    assert "received_at" in upgrade_gaze_flags.upgrade(engine)
+    assert "up to date" in upgrade_gaze_flags.upgrade(engine)
+
+    with engine.connect() as connection:
+        rows = connection.execute(text("SELECT direction, received_at FROM gaze_flags")).all()
+    assert [tuple(row) for row in rows] == [("left", None)]
+
+
+# a student in the middle of an exam; returns (teacher, student, exam id, session id)
+def exam_in_progress():
+    teacher, student, exam_id = assigned_student()
+    return teacher, student, exam_id, start(student, exam_id).json()["session_id"]
+
+
+def send_flags(student, session_id, count):
+    for _ in range(count):
+        assert send_flag(student, session_id).status_code == 201
+
+
+def alert_counts():
+    with SessionLocal() as db:
+        return [alert.flag_count for alert in db.query(Alert).order_by(Alert.id)]
+
+
+# pretends everything so far happened this long ago
+def age_flags_and_alerts(age):
+    with SessionLocal() as db:
+        for flag in db.query(GazeFlag):
+            flag.received_at -= age
+        for alert in db.query(Alert):
+            alert.created_at -= age
+        db.commit()
+
+
+@pytest.mark.parametrize("flags, expected", [(2, []), (3, [3]), (5, [3]), (6, [3, 3])])
+def test_alert_is_raised_for_every_three_flags(flags, expected):
+    _, student, _, session_id = exam_in_progress()
+    send_flags(student, session_id, flags)
+    assert alert_counts() == expected
+
+
+def test_old_flags_do_not_count_toward_an_alert():
+    _, student, _, session_id = exam_in_progress()
+    send_flags(student, session_id, 2)
+    age_flags_and_alerts(timedelta(minutes=6))
+
+    send_flags(student, session_id, 1)
+    assert alert_counts() == []
+
+
+def test_browser_time_cannot_prevent_an_alert():
+    _, student, _, session_id = exam_in_progress()
+
+    # claims the flags are hours apart
+    for hour in range(3):
+        flag = {**FLAG, "exam_session_id": session_id, "flagged_at": f"2020-01-01T0{hour}:00:00Z"}
+        assert client.post("/gaze/flag", json=flag, headers=student).status_code == 201
+
+    assert alert_counts() == [3]
+
+
+def test_rejected_flags_do_not_raise_alerts():
+    _, student, exam_id, session_id = exam_in_progress()
+    send_flags(student, session_id, 2)
+    submit(student, exam_id, [1, 0])
+
+    assert send_flag(student, session_id).status_code == 409
+    assert alert_counts() == []
+
+
+def test_review_shows_which_attempts_are_flagged():
+    teacher, student, exam_id, session_id = exam_in_progress()
+    send_flags(student, session_id, 2)
+    assert get_results(teacher, exam_id).json()[0]["alert_count"] == 0
+
+    send_flags(student, session_id, 1)
+    assert get_results(teacher, exam_id).json()[0]["alert_count"] == 1
+    assert [alert["flag_count"] for alert in get_detail(teacher, exam_id).json()["alerts"]] == [3]
+
+
+def get_alerts(headers, exam_id):
+    return client.get(f"/exams/{exam_id}/alerts", headers=headers)
+
+
+def test_teacher_can_list_an_exams_alerts():
+    teacher, student, exam_id, session_id = exam_in_progress()
+    assert get_alerts(teacher, exam_id).json() == []
+
+    send_flags(student, session_id, 3)
+    alert = get_alerts(teacher, exam_id).json()[0]
+    assert (alert["student_id"], alert["username"]) == (2, OTHER_USER["username"])
+    assert (alert["exam_session_id"], alert["flag_count"]) == (session_id, 3)
+
+    # alerts from this exam don't show up under another one
+    other_exam = client.post("/exams", json=open_exam(), headers=teacher).json()["id"]
+    assert get_alerts(teacher, other_exam).json() == []
+
+
+def test_alerts_are_only_for_the_exams_teacher():
+    _, student, exam_id = assigned_student()
+    assert get_alerts(student, exam_id).status_code == 403
+    assert get_alerts(another_teacher(), exam_id).status_code == 404
+
+
+@pytest.fixture
+def fast_polling(monkeypatch):
+    monkeypatch.setattr(review, "ALERT_POLL_SECONDS", 0.05)
+
+
+def live_url(exam_id):
+    return f"/exams/{exam_id}/alerts/live"
+
+
+def token_message(headers):
+    return {"token": headers["Authorization"].removeprefix("Bearer ")}
+
+
+def assert_closed(websocket):
+    with pytest.raises(WebSocketDisconnect) as closed:
+        websocket.receive_json()
+    assert closed.value.code == 1008
+
+
+def test_live_alerts_send_existing_then_new_without_repeats(fast_polling):
+    teacher, student, exam_id, session_id = exam_in_progress()
+    send_flags(student, session_id, 3)
+
+    with client.websocket_connect(live_url(exam_id)) as websocket:
+        websocket.send_json(token_message(teacher))
+        assert websocket.receive_json()["id"] == 1
+
+        send_flags(student, session_id, 3)
+        alert = websocket.receive_json()
+        assert (alert["id"], alert["username"]) == (2, OTHER_USER["username"])
+
+
+@pytest.mark.parametrize("who", ["student", "another teacher"])
+def test_live_alerts_reject_the_wrong_account(who):
+    _, student, exam_id = assigned_student()
+    headers = student if who == "student" else another_teacher()
+
+    with client.websocket_connect(live_url(exam_id)) as websocket:
+        websocket.send_json(token_message(headers))
+        assert_closed(websocket)
+
+
+@pytest.mark.parametrize("message", ['{"token": "nonsense"}', '{"token": 5}', "{}", "[]", "not json"])
+def test_live_alerts_reject_a_bad_first_message(message):
+    _, _, exam_id = assigned_student()
+
+    with client.websocket_connect(live_url(exam_id)) as websocket:
+        websocket.send_text(message)
+        assert_closed(websocket)
+
+
+def test_live_alerts_close_if_no_token_is_sent(monkeypatch):
+    monkeypatch.setattr(review, "LOGIN_TIMEOUT_SECONDS", 0.05)
+
+    with client.websocket_connect(live_url(1)) as websocket:
+        assert_closed(websocket)
+
+
+def test_live_alerts_close_when_access_is_removed(fast_polling):
+    teacher, student, exam_id, session_id = exam_in_progress()
+    send_flags(student, session_id, 3)
+
+    with client.websocket_connect(live_url(exam_id)) as websocket:
+        websocket.send_json(token_message(teacher))
+        websocket.receive_json()
+
+        with SessionLocal() as db:
+            db.get(User, 1).role = "student"
+            db.commit()
+
+        assert_closed(websocket)

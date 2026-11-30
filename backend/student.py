@@ -29,8 +29,9 @@ def check_exam_is_open(exam: Exam) -> None:
 
 
 # used for gaze flags: the session must be this user's, started, unsubmitted and still open
+# the session stays locked until the caller commits, so flags are handled one at a time
 def require_open_session(db: Session, session_id: int, user: User) -> None:
-    session = db.get(ExamSession, session_id)
+    session = db.get(ExamSession, session_id, with_for_update=True)
 
     if session is None or session.student_id != user.id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Exam session not found")
@@ -39,6 +40,16 @@ def require_open_session(db: Session, session_id: int, user: User) -> None:
         raise conflict("This exam session isn't in progress")
 
     check_exam_is_open(db.get(Exam, session.exam_id))
+
+
+def session_status(session: ExamSession) -> str:
+    if session.submitted_at is not None:
+        return "submitted"
+
+    if session.started_at is not None:
+        return "in_progress"
+
+    return "not_started"
 
 
 # locks both rows until we commit (Postgres only; SQLite ignores the locks):
@@ -72,19 +83,12 @@ def list_my_exams(student: User = Depends(require_student), db: Session = Depend
     results = []
 
     for exam, session in db.execute(query):
-        if session.submitted_at is not None:
-            exam_status = "submitted"
-        elif session.started_at is not None:
-            exam_status = "in_progress"
-        else:
-            exam_status = "not_started"
-
         results.append(StudentExam(
             id=exam.id,
             title=exam.title,
             starts_at=exam.starts_at,
             ends_at=exam.ends_at,
-            status=exam_status,
+            status=session_status(session),
         ))
 
     return results
