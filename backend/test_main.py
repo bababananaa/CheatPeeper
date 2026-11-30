@@ -9,10 +9,12 @@ os.environ["JWT_SECRET_KEY"] = "test-secret-key-that-is-long-enough-for-hs256"
 
 import pytest
 from fastapi.testclient import TestClient
+from fastapi import WebSocketDisconnect
 from sqlalchemy import text
 
 import mailer
 import make_teacher
+import review
 import upgrade_gaze_flags
 from database import SessionLocal, engine
 from main import app
@@ -782,3 +784,76 @@ def test_alerts_are_only_for_the_exams_teacher():
     _, student, exam_id = assigned_student()
     assert get_alerts(student, exam_id).status_code == 403
     assert get_alerts(another_teacher(), exam_id).status_code == 404
+
+
+@pytest.fixture
+def fast_polling(monkeypatch):
+    monkeypatch.setattr(review, "ALERT_POLL_SECONDS", 0.05)
+
+
+def live_url(exam_id):
+    return f"/exams/{exam_id}/alerts/live"
+
+
+def token_message(headers):
+    return {"token": headers["Authorization"].removeprefix("Bearer ")}
+
+
+def assert_closed(websocket):
+    with pytest.raises(WebSocketDisconnect) as closed:
+        websocket.receive_json()
+    assert closed.value.code == 1008
+
+
+def test_live_alerts_send_existing_then_new_without_repeats(fast_polling):
+    teacher, student, exam_id, session_id = exam_in_progress()
+    send_flags(student, session_id, 3)
+
+    with client.websocket_connect(live_url(exam_id)) as websocket:
+        websocket.send_json(token_message(teacher))
+        assert websocket.receive_json()["id"] == 1
+
+        send_flags(student, session_id, 3)
+        alert = websocket.receive_json()
+        assert (alert["id"], alert["username"]) == (2, OTHER_USER["username"])
+
+
+@pytest.mark.parametrize("who", ["student", "another teacher"])
+def test_live_alerts_reject_the_wrong_account(who):
+    _, student, exam_id = assigned_student()
+    headers = student if who == "student" else another_teacher()
+
+    with client.websocket_connect(live_url(exam_id)) as websocket:
+        websocket.send_json(token_message(headers))
+        assert_closed(websocket)
+
+
+@pytest.mark.parametrize("message", ['{"token": "nonsense"}', '{"token": 5}', "{}", "[]", "not json"])
+def test_live_alerts_reject_a_bad_first_message(message):
+    _, _, exam_id = assigned_student()
+
+    with client.websocket_connect(live_url(exam_id)) as websocket:
+        websocket.send_text(message)
+        assert_closed(websocket)
+
+
+def test_live_alerts_close_if_no_token_is_sent(monkeypatch):
+    monkeypatch.setattr(review, "LOGIN_TIMEOUT_SECONDS", 0.05)
+
+    with client.websocket_connect(live_url(1)) as websocket:
+        assert_closed(websocket)
+
+
+def test_live_alerts_close_when_access_is_removed(fast_polling):
+    teacher, student, exam_id, session_id = exam_in_progress()
+    send_flags(student, session_id, 3)
+
+    with client.websocket_connect(live_url(exam_id)) as websocket:
+        websocket.send_json(token_message(teacher))
+        websocket.receive_json()
+
+        with SessionLocal() as db:
+            db.get(User, 1).role = "student"
+            db.commit()
+
+        assert_closed(websocket)

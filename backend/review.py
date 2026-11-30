@@ -1,16 +1,22 @@
 # teacher routes for reviewing how students did
-from fastapi import APIRouter, Depends, HTTPException, status
+import asyncio
+
+from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisconnect, status
+from fastapi.concurrency import run_in_threadpool
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from auth import require_teacher
-from database import get_db
+from auth import get_current_user, require_teacher
+from database import SessionLocal, get_db
 from exams import get_own_exam
 from models import Alert, Exam, ExamSession, GazeFlag, User
 from schemas import ExamAlert, StudentResult, StudentResultDetail
 from student import session_status
 
 router = APIRouter(prefix="/exams", tags=["review"])
+
+ALERT_POLL_SECONDS = 2  # how often the live connection checks for new alerts
+LOGIN_TIMEOUT_SECONDS = 10  # how long a new connection has to send its token
 
 
 def build_result(db: Session, exam: Exam, session: ExamSession, student: User) -> StudentResult:
@@ -93,3 +99,65 @@ def alerts_for_exam(db: Session, exam_id: int) -> list[ExamAlert]:
 def list_alerts(exam_id: int, teacher: User = Depends(require_teacher), db: Session = Depends(get_db)):
     exam = get_own_exam(db, exam_id, teacher)
     return alerts_for_exam(db, exam.id)
+
+
+# the exam's alerts, or None if this token may not see them
+def alerts_if_allowed(token: str, exam_id: int) -> list[ExamAlert] | None:
+    with SessionLocal() as db:
+        try:
+            teacher = require_teacher(get_current_user(token=token, db=db))
+            get_own_exam(db, exam_id, teacher)
+        except HTTPException:
+            return None
+
+        return alerts_for_exam(db, exam_id)
+
+
+# live alerts for the teacher's screen. browsers can't set headers on a WebSocket, and a
+# token in the URL would end up in logs, so the first message must be {"token": "..."}
+# it then sends every alert so far, followed by new ones as they happen
+# it checks the database rather than keeping alerts in memory, so it still works
+# when the server runs as more than one process
+@router.websocket("/{exam_id}/alerts/live")
+async def live_alerts(websocket: WebSocket, exam_id: int):
+    await websocket.accept()
+
+    try:
+        message = await asyncio.wait_for(websocket.receive_json(), LOGIN_TIMEOUT_SECONDS)
+        token = message["token"]
+
+        if not isinstance(token, str):
+            raise TypeError("token must be text")
+    except WebSocketDisconnect:
+        return
+    except (TimeoutError, ValueError, KeyError, TypeError):
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+        return
+
+    # tracked by id: "newer than the last id" could skip an alert that was saved late
+    sent: set[int] = set()
+
+    try:
+        while True:
+            # checked every time, so access ends when the token expires
+            alerts = await run_in_threadpool(alerts_if_allowed, token, exam_id)
+
+            if alerts is None:
+                await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+                return
+
+            for alert in alerts:
+                if alert.id not in sent:
+                    await websocket.send_json(alert.model_dump(mode="json"))
+                    sent.add(alert.id)
+
+            # wait before checking again, while noticing if the teacher disconnects
+            try:
+                incoming = await asyncio.wait_for(websocket.receive(), ALERT_POLL_SECONDS)
+
+                if incoming["type"] == "websocket.disconnect":
+                    return
+            except TimeoutError:
+                pass
+    except WebSocketDisconnect:
+        return
