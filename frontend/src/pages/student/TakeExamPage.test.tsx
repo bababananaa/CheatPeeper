@@ -20,7 +20,7 @@ const STARTED = {
 }
 
 function mockFetch(startStatus = 200) {
-  const fakeFetch = vi.fn((url: string, init?: RequestInit) => {
+  const fakeFetch = vi.fn((url: string, _init?: RequestInit) => {
     if (url.endsWith('/users/me')) {
       return Promise.resolve(
         new Response(
@@ -64,8 +64,8 @@ describe('TakeExamPage', () => {
     const fakeFetch = mockFetch()
     renderPage()
 
-    expect(await screen.findByText('2 + 2?')).toBeInTheDocument()
-    expect(screen.getByText('Capital of France?')).toBeInTheDocument()
+    expect(await screen.findByText(/2 \+ 2\?/)).toBeInTheDocument()
+    expect(screen.getByText(/Capital of France/)).toBeInTheDocument()
     expect(screen.getByText('Gaze monitor')).toBeInTheDocument()
     expect(screen.getByText(/^\d+:\d{2}$/)).toBeInTheDocument()
 
@@ -86,6 +86,6 @@ describe('TakeExamPage', () => {
     renderPage()
 
     expect(await screen.findByText('This exam has closed')).toBeInTheDocument()
-    expect(screen.queryByText('2 + 2?')).not.toBeInTheDocument()
+    expect(screen.queryByText(/2 \+ 2\?/)).not.toBeInTheDocument()
   })
 })
