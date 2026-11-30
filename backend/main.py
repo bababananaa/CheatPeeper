@@ -21,6 +21,7 @@ from exams import router as exams_router
 from models import User, GazeFlag
 from schemas import ResendCode, Token, UserCreate, UserResponse, VerifyEmail, GazeFlagCreate
 from security import hash_password
+from student import require_open_session, router as student_router
 
 app = FastAPI()
 
@@ -36,6 +37,7 @@ app.add_middleware(
 )
 
 app.include_router(exams_router)
+app.include_router(student_router)
 
 @app.get("/")
 def home():
@@ -170,6 +172,8 @@ def get_user(user_id: int, current_user: User = Depends(get_current_user), db: S
 
 @app.post("/gaze/flag", status_code=status.HTTP_201_CREATED)
 def create_gaze_flag(data: GazeFlagCreate, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    require_open_session(db, data.exam_session_id, current_user)
+
     flag = GazeFlag(user_id=current_user.id, **data.model_dump())
     db.add(flag)
     db.commit()
