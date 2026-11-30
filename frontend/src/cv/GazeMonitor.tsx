@@ -11,18 +11,25 @@ export type GazeDirection = 'left' | 'right' | 'down' | 'away' | 'center'
 
 interface Props {
   token: string
-  examSessionId: string
+  examSessionId: number
+  onError?: (message: string) => void
 }
 
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000'
 
-export default function GazeMonitor({ token, examSessionId }: Props) {
+export default function GazeMonitor({ token, examSessionId, onError }: Props) {
   const videoRef  = useRef<HTMLVideoElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
 
+  // Keep the callback in a ref so a parent re-render (like a ticking timer)
+  // doesn't tear down and restart the camera.
+  const onErrorRef = useRef(onError)
+  onErrorRef.current = onError
+
   useEffect(() => {
-    let landmarker: FaceLandmarker
-    let raf: number
+    let landmarker: FaceLandmarker | undefined
+    let stream: MediaStream | undefined
+    let raf = 0
     let awayStart: number | null = null
     let flagged = false
 
@@ -40,7 +47,7 @@ export default function GazeMonitor({ token, examSessionId }: Props) {
         outputFaceBlendshapes: false,
       })
 
-      const stream = await navigator.mediaDevices.getUserMedia({ video: { width: 1280, height: 720 } })
+      stream = await navigator.mediaDevices.getUserMedia({ video: { width: 1280, height: 720 } })
       const video  = videoRef.current!
       video.srcObject = stream
       await video.play()
@@ -53,6 +60,8 @@ export default function GazeMonitor({ token, examSessionId }: Props) {
     }
 
     function loop() {
+      if (!landmarker) return
+
       const video  = videoRef.current!
       const canvas = canvasRef.current!
       const ctx    = canvas.getContext('2d')!
@@ -108,15 +117,20 @@ export default function GazeMonitor({ token, examSessionId }: Props) {
       }).catch(console.error)
     }
 
-    init().catch(console.error)
+    init().catch((error: unknown) => {
+      const message =
+        error instanceof Error && error.name === 'NotAllowedError'
+          ? 'Camera access was blocked. Allow the camera to enable gaze monitoring.'
+          : 'Gaze monitoring could not start on this device.'
+      onErrorRef.current?.(message)
+    })
+
     return () => {
       cancelAnimationFrame(raf)
       landmarker?.close()
-      const video = videoRef.current
-      if (video?.srcObject)
-        (video.srcObject as MediaStream).getTracks().forEach(t => t.stop())
+      stream?.getTracks().forEach((track) => track.stop())
     }
-  }, [])
+  }, [token, examSessionId])
 
   return (
     <div style={{ position: 'relative' }}>
