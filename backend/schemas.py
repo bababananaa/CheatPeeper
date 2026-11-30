@@ -1,6 +1,16 @@
+from datetime import datetime, timezone
 from typing import Annotated, Literal
 
-from pydantic import AfterValidator, AwareDatetime, BaseModel, ConfigDict, EmailStr, Field
+from pydantic import (
+    AfterValidator,
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    EmailStr,
+    Field,
+    StringConstraints,
+    model_validator,
+)
 
 
 # stored lowercase so emails aren't case-sensitive
@@ -49,3 +59,76 @@ class GazeFlagCreate(BaseModel):
     direction: Literal["left", "right", "down", "away"]
     duration_ms: int = Field(ge=0)
     flagged_at: AwareDatetime
+
+
+# text that can't be empty or only spaces
+NonBlank = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+
+# exam times must include a time zone and are stored as UTC
+UtcInput = Annotated[AwareDatetime, AfterValidator(lambda value: value.astimezone(timezone.utc))]
+
+
+# always respond in UTC: Postgres returns times in the database's time zone,
+# and SQLite drops the zone (what we stored was UTC)
+def to_utc(value: datetime) -> datetime:
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
+UtcOutput = Annotated[datetime, AfterValidator(to_utc)]
+
+
+class QuestionData(BaseModel):
+    text: NonBlank
+    choices: list[NonBlank] = Field(min_length=2, max_length=10)
+    correct_choice: int = Field(ge=0)  # position in choices, starting at 0
+
+    model_config = ConfigDict(from_attributes=True)
+
+    @model_validator(mode="after")
+    def correct_choice_exists(self):
+        if self.correct_choice >= len(self.choices):
+            raise ValueError("correct_choice must point to one of the choices")
+        return self
+
+
+# used to both create and edit an exam
+class ExamData(BaseModel):
+    title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+    starts_at: UtcInput
+    ends_at: UtcInput
+    questions: list[QuestionData] = Field(min_length=1, max_length=200)
+
+    @model_validator(mode="after")
+    def ends_after_start(self):
+        if self.ends_at <= self.starts_at:
+            raise ValueError("ends_at must be after starts_at")
+        return self
+
+
+class ExamSummary(BaseModel):
+    id: int
+    title: str
+    starts_at: UtcOutput
+    ends_at: UtcOutput
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+# includes the correct answers, so only ever return this to the exam's teacher
+class TeacherExam(ExamSummary):
+    questions: list[QuestionData]
+
+
+class AssignStudent(BaseModel):
+    email: LowerEmail
+
+
+class AssignedStudent(BaseModel):
+    id: int
+    username: str
+    email: EmailStr
+
+    model_config = ConfigDict(from_attributes=True)
+

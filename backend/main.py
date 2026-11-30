@@ -17,6 +17,7 @@ from auth import (
     set_verification_code,
 )
 from database import engine, get_db
+from exams import router as exams_router
 from models import User, GazeFlag
 from schemas import ResendCode, Token, UserCreate, UserResponse, VerifyEmail, GazeFlagCreate
 from security import hash_password
@@ -33,6 +34,8 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+app.include_router(exams_router)
 
 @app.get("/")
 def home():
