@@ -83,3 +83,27 @@ def test_get_me():
 
 def test_get_user():
     assert client.get("/users/1", headers=auth_header()).status_code == 200
+
+
+FLAG = {
+    "exam_session_id": "exam-1",
+    "direction": "left",
+    "duration_ms": 2000,
+    "flagged_at": "2026-01-01T12:00:00.000Z",
+}
+
+
+def test_create_gaze_flag():
+    response = client.post("/gaze/flag", json=FLAG, headers=auth_header())
+    assert response.status_code == 201
+
+
+@pytest.mark.parametrize("field, value", [
+    ("exam_session_id", ""),
+    ("direction", "center"),
+    ("duration_ms", -1),
+    ("flagged_at", "2026-01-01T12:00:00"),
+])
+def test_reject_bad_gaze_flag(field, value):
+    response = client.post("/gaze/flag", json={**FLAG, field: value}, headers=auth_header())
+    assert response.status_code == 422
