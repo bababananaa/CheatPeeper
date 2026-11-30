@@ -18,7 +18,7 @@
 <canvas id="canvas"></canvas>
 
 <div id="log">
-  <div id="status">⏳ Loading model…</div>
+  <div id="status">Loading model…</div>
   <h2>FLAGS</h2>
   <ul id="flags"></ul>
 </div>
@@ -32,7 +32,7 @@ const L_IRIS  = 468, R_IRIS  = 473
 const L_EYE_L = 33,  L_EYE_R = 133
 const L_EYE_T = 159, L_EYE_B = 145
 
-// ── Tune these if you're getting too many false positives ─────────────────
+// ── Tune if too many false positives ─────────────────
 const H_LOW  = 0.38   // iris ratio below this = looking left
 const H_HIGH = 0.62   // iris ratio above this = looking right
 const V_LOW  = 0.30   // iris ratio below this = looking down
@@ -49,7 +49,7 @@ const flagList = document.getElementById('flags')
 const canvas   = document.getElementById('canvas')
 const ctx      = canvas.getContext('2d')
 
-statusEl.textContent = '⏳ Loading model…'
+statusEl.textContent = 'Loading model…'
 
 const vision = await FilesetResolver.forVisionTasks(
   'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@latest/wasm'
@@ -64,7 +64,7 @@ const landmarker = await FaceLandmarker.createFromOptions(vision, {
   outputFaceBlendshapes: false,
 })
 
-statusEl.textContent = '📷 Starting camera…'
+statusEl.textContent = 'Starting camera…'
 
 const stream = await navigator.mediaDevices.getUserMedia({ video: { width: 1280, height: 720 } })
 const video  = document.createElement('video')
@@ -76,7 +76,7 @@ await video.play()
 canvas.width  = video.videoWidth
 canvas.height = video.videoHeight
 
-statusEl.textContent = '✅ Running'
+statusEl.textContent = 'Running'
 
 // ── Main loop ─────────────────────────────────────────────────────────────
 function loop() {
