@@ -1,54 +1,104 @@
-// Everything to do with talking to the backend about signing in lives here,
-// so the page components don't need to know any of the HTTP details.
+// Everything to do with accounts lives here, so pages don't need to know how
+// the HTTP requests are built. See api/client.ts for the shared fetch helper.
 
-// Where the FastAPI backend is running.
-// It can be changed in frontend/.env (see .env.example); otherwise we use the
-// address the backend runs on during local development.
-const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000'
+import { apiRequest, ApiError } from './client.ts'
 
-// What the backend sends back when sign in works (see Token in backend/schemas.py).
-export type LoginResponse = {
-  access_token: string // proves who the user is; sent with future requests
-  token_type: string // always "bearer"
+// What GET /users/me returns (see UserResponse in backend/schemas.py).
+export type User = {
+  id: number
+  username: string
+  email: string
+  role: string
+  is_verified: boolean
 }
 
-// Sends the email and password to the backend.
-// - If they're correct, returns the access token.
-// - If anything goes wrong, throws an Error with a message that's safe to
-//   show directly to the user.
+export type LoginResponse = {
+  access_token: string
+  token_type: string
+}
+
+export type SignupData = {
+  username: string
+  email: string
+  password: string
+}
+
+export type VerifyEmailData = {
+  email: string
+  code: string
+}
+
+// POST /auth/login expects OAuth2 form data, with the email in "username".
 export async function login(email: string, password: string): Promise<LoginResponse> {
-  // The backend's /auth/login uses the standard OAuth2 login format: it expects
-  // a *form* (not JSON), and the field must be named "username" even though
-  // we're sending an email. The backend accepts an email in that field.
-  //
-  // URLSearchParams builds the form body ("username=...&password=..."), and
-  // fetch automatically sets the matching Content-Type header for it.
   const formData = new URLSearchParams({ username: email, password })
 
-  let response: Response
   try {
-    response = await fetch(`${API_URL}/auth/login`, {
+    return await apiRequest<LoginResponse>('/auth/login', {
       method: 'POST',
       body: formData,
     })
-  } catch {
-    // fetch only throws when no response came back at all, e.g. the backend
-    // isn't running or the user is offline.
-    throw new Error("Can't reach the server. Please try again in a moment.")
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 401) {
+      throw new Error('Incorrect email or password.')
+    }
+    if (error instanceof ApiError && error.status === 403) {
+      throw new Error('Please verify your email before signing in.')
+    }
+    throw error
   }
+}
 
-  // A 2xx status code means the login worked. The body holds the token.
-  if (response.ok) {
-    return (await response.json()) as LoginResponse
+// POST /users always creates a student. Teachers are promoted separately with
+// backend/make_teacher.py, so there is no role field in this request.
+export async function signup(data: SignupData): Promise<User> {
+  try {
+    return await apiRequest<User>('/users', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    })
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 409) {
+      throw new Error('An account with that username or email already exists.')
+    }
+    if (error instanceof ApiError && error.status === 422) {
+      throw new Error('Please check your username, email, and password.')
+    }
+    throw error
   }
+}
 
-  // Otherwise, turn the backend's status code into a friendly message.
-  // These codes come from the login route in backend/main.py.
-  if (response.status === 401) {
-    throw new Error('Incorrect email or password.')
+export async function verifyEmail(data: VerifyEmailData): Promise<void> {
+  try {
+    await apiRequest('/auth/verify-email', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    })
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 400) {
+      throw new Error('Invalid or expired code.')
+    }
+    throw error
   }
-  if (response.status === 403) {
-    throw new Error('Please verify your email before signing in.')
+}
+
+export async function resendCode(email: string): Promise<void> {
+  try {
+    await apiRequest('/auth/resend-code', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email }),
+    })
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 422) {
+      throw new Error('Please enter a valid UF email.')
+    }
+    throw error
   }
-  throw new Error('Something went wrong. Please try again.')
+}
+
+// Used by the auth provider after login and on page refresh.
+export async function getMe(token: string): Promise<User> {
+  return apiRequest<User>('/users/me', { token })
 }
