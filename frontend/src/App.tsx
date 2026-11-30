@@ -15,6 +15,7 @@ import CreateExamPage from './pages/teacher/CreateExamPage.tsx'
 import EditExamPage from './pages/teacher/EditExamPage.tsx'
 import ExamDetailPage from './pages/teacher/ExamDetailPage.tsx'
 import TeacherDashboardPage from './pages/teacher/TeacherDashboardPage.tsx'
+import SessionReviewPage from './pages/teacher/SessionReviewPage.tsx'
 
 export default function App() {
   return (
@@ -87,6 +88,15 @@ export default function App() {
           />
 
           <Route path="*" element={<NotFoundPage />} />
+
+          <Route
+            path="/teacher/exams/:examId/sessions"
+            element={
+              <RequireAuth role="teacher">
+                <SessionReviewPage />
+              </RequireAuth>
+            }
+          />
         </Routes>
       </AuthProvider>
     </BrowserRouter>

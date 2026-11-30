@@ -857,3 +857,119 @@ def test_live_alerts_close_when_access_is_removed(fast_polling):
             db.commit()
 
         assert_closed(websocket)
+
+
+def test_session_recording(monkeypatch, tmp_path):
+    import recordings
+    from auth import create_access_token
+    from models import Exam, SessionRecording
+
+    monkeypatch.setattr(recordings, "RECORDINGS_DIR", tmp_path)
+
+    with SessionLocal() as db:
+        teacher = User(
+            username="testteacher",
+            email="teacher@example.com",
+            password_hash="unused",
+            role="teacher",
+            is_verified=True,
+        )
+
+        student = User(
+            username="teststudent",
+            email="student@example.com",
+            password_hash="unused",
+            role="student",
+            is_verified=True,
+        )
+
+        other_teacher = User(
+            username="otherteacher",
+            email="other@example.com",
+            password_hash="unused",
+            role="teacher",
+            is_verified=True,
+        )
+
+        db.add_all([teacher, student, other_teacher])
+        db.flush()
+
+        now = datetime.now(timezone.utc)
+
+        exam = Exam(
+            teacher_id=teacher.id,
+            title="Test Exam",
+            starts_at=now - timedelta(hours=1),
+            ends_at=now + timedelta(hours=1),
+        )
+
+        db.add(exam)
+        db.flush()
+
+        session = ExamSession(
+            exam_id=exam.id,
+            student_id=student.id,
+            started_at=now,
+        )
+
+        db.add(session)
+        db.flush()
+
+        session_id = session.id
+
+        student_headers = {
+            "Authorization": f"Bearer {create_access_token(student.id)}"
+        }
+
+        teacher_headers = {
+            "Authorization": f"Bearer {create_access_token(teacher.id)}"
+        }
+
+        other_headers = {
+            "Authorization": f"Bearer {create_access_token(other_teacher.id)}"
+        }
+
+        db.commit()
+
+    url = f"/sessions/{session_id}/recording"
+
+    video = b"synthetic recording test data"
+
+    response = client.post(
+        url,
+        headers=student_headers,
+        files={"file": ("test.webm", video, "video/webm")},
+    )
+
+    assert response.status_code == 201, response.text
+
+    with SessionLocal() as db:
+        recording = db.query(SessionRecording).filter_by(
+            exam_session_id=session_id
+        ).one()
+
+        assert recording.file_size == len(video)
+        assert (tmp_path / recording.file_path).exists()
+
+    response = client.get(url, headers=teacher_headers)
+
+    assert response.status_code == 200
+    assert response.content == video
+
+    assert client.get(url).status_code == 401
+
+    assert client.get(
+        url, headers=student_headers
+    ).status_code == 403
+
+    assert client.get(
+        url, headers=other_headers
+    ).status_code == 404
+
+    response = client.post(
+        url,
+        headers=student_headers,
+        files={"file": ("test.webm", video, "video/webm")},
+    )
+
+    assert response.status_code == 409

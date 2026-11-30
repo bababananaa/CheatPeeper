@@ -83,3 +83,23 @@ class Alert(Base):
     exam_session_id: Mapped[int] = mapped_column(Integer, ForeignKey("exam_sessions.id"))
     flag_count: Mapped[int] = mapped_column(Integer)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class SessionRecording(Base):
+    __tablename__ = "session_recordings"
+
+    id: Mapped[int] = mapped_column(
+        Integer, primary_key=True
+    )
+    exam_session_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("exam_sessions.id"),
+        unique=True
+    )
+    file_path: Mapped[str] = mapped_column(String(500))
+    content_type: Mapped[str] = mapped_column(String(100))
+    file_size: Mapped[int] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc)
+    )

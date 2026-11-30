@@ -35,6 +35,7 @@ def build_result(db: Session, exam: Exam, session: ExamSession, student: User) -
         question_count=len(exam.questions),
         flag_count=flag_count,
         alert_count=alert_count,
+        session_id=session.id
     )
 
 

@@ -172,6 +172,7 @@ class StudentResult(BaseModel):
     question_count: int
     flag_count: int
     alert_count: int  # above 0 means this attempt is flagged for review
+    session_id: int
 
 
 class FlagResult(BaseModel):

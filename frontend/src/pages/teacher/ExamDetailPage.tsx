@@ -113,6 +113,12 @@ export default function ExamDetailPage() {
         </Card>
       ) : !exam ? null : (
         <div className="space-y-6">
+          <Link
+            to={`/teacher/exams/${examId}/sessions`}
+            className="inline-flex h-11 items-center justify-center rounded-xl bg-turquoise-700 px-4 font-semibold text-white"
+          >
+            Review exam sessions
+          </Link>
           <Card className="p-6">
             <h2 className="text-[20px] font-semibold text-black">Questions</h2>
             <ol className="mt-4 space-y-3">
