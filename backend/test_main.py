@@ -10,9 +10,9 @@ import pytest
 from fastapi.testclient import TestClient
 
 import mailer
-from database import engine
+from database import SessionLocal, engine
 from main import app
-from models import Base
+from models import Base, User
 
 client = TestClient(app)
 
@@ -100,6 +100,31 @@ def test_get_me():
 
 def test_get_user():
     assert client.get("/users/1", headers=auth_header()).status_code == 200
+
+
+OTHER_USER = {"username": "sam", "email": "sam@ufl.edu", "password": "password123"}
+
+
+def make_teacher(user_id):
+    with SessionLocal() as db:
+        db.get(User, user_id).role = "teacher"
+        db.commit()
+
+
+# looking up your own account is covered by test_get_user above
+@pytest.mark.parametrize("user_id", [2, 999])
+def test_student_cannot_look_up_others(user_id):
+    headers = auth_header()
+    client.post("/users", json=OTHER_USER)
+    assert client.get(f"/users/{user_id}", headers=headers).status_code == 403
+
+
+@pytest.mark.parametrize("user_id, expected_status", [(2, 200), (999, 404)])
+def test_teacher_can_look_up_others(user_id, expected_status):
+    headers = auth_header()
+    client.post("/users", json=OTHER_USER)
+    make_teacher(1)
+    assert client.get(f"/users/{user_id}", headers=headers).status_code == expected_status
 
 
 FLAG = {
