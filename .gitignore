@@ -146,3 +146,6 @@ vite.config.ts.timestamp-*
 .venv/
 __pycache__/
 *.py[cod]
+
+#private exam session recordings
+backend/recordings/
