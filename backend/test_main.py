@@ -193,3 +193,63 @@ def test_create_gaze_flag():
 def test_reject_bad_gaze_flag(field, value):
     response = client.post("/gaze/flag", json={**FLAG, field: value}, headers=auth_header())
     assert response.status_code == 422
+
+
+# numbered tests 1201-1205, updated for UF emails and logged-in user lookup
+
+# 1201: successful user registration
+def test_1201_register_user_successfully():
+    response = client.post("/users", json=USER)
+
+    assert response.status_code == 201
+
+    data = response.json()
+    assert data["username"] == USER["username"]
+    assert data["email"] == USER["email"]
+    assert data["role"] == "student"
+    assert "password" not in data
+    assert "password_hash" not in data
+
+
+# 1202: retrieve existing user
+def test_1202_retrieve_existing_user():
+    headers = auth_header()
+
+    response = client.get("/users/1", headers=headers)
+
+    assert response.status_code == 200
+    assert response.json()["id"] == 1
+    assert response.json()["username"] == USER["username"]
+    assert response.json()["email"] == USER["email"]
+
+
+# 1203: retrieve nonexistent user (only teachers can look up other ids)
+def test_1203_nonexistent_user_returns_404():
+    headers = auth_header()
+    make_teacher.main([USER["email"]])
+
+    response = client.get("/users/999999", headers=headers)
+
+    assert response.status_code == 404
+    assert response.json()["detail"] == "User not found"
+
+
+# 1204: reject duplicate usernames and emails
+def test_1204_duplicate_username_or_email_returns_409():
+    assert client.post("/users", json=USER).status_code == 201
+
+    # try using the existing username with a different email
+    duplicate_username = {**USER, "email": "another@ufl.edu"}
+    assert client.post("/users", json=duplicate_username).status_code == 409
+
+    # try using a different username with the existing email
+    duplicate_email = {**USER, "username": "another"}
+    assert client.post("/users", json=duplicate_email).status_code == 409
+
+
+# 1205: reject invalid email
+def test_1205_invalid_email_returns_422():
+    response = client.post("/users", json={**USER, "email": "not-an-email"})
+
+    assert response.status_code == 422
+
