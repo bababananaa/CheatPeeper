@@ -49,7 +49,7 @@ function renderPage() {
     <MemoryRouter initialEntries={['/teacher/exams/7']}>
       <AuthProvider>
         <Routes>
-          <Route path="/teacher/exams/7" element={<ExamDetailPage />} />
+          <Route path="/teacher/exams/:examId" element={<ExamDetailPage />} />
         </Routes>
       </AuthProvider>
     </MemoryRouter>,

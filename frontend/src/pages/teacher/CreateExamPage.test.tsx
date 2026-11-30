@@ -57,7 +57,7 @@ describe('CreateExamPage', () => {
     const fakeFetch = mockFetch()
     renderPage()
 
-    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Midterm' } })
+    fireEvent.change(await screen.findByLabelText('Title'), { target: { value: 'Midterm' } })
     fireEvent.change(screen.getByLabelText('Starts at'), { target: { value: '2026-12-01T09:00' } })
     fireEvent.change(screen.getByLabelText('Ends at'), { target: { value: '2026-12-01T10:00' } })
     fireEvent.change(screen.getByLabelText('Question 1 text'), { target: { value: '2 + 2?' } })
