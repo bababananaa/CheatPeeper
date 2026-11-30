@@ -48,3 +48,15 @@ export function submitExam(
     token,
   })
 }
+
+// The backend keeps one recording per attempt, even after it's submitted or closed.
+export function uploadRecording(token: string, sessionId: number, video: Blob) {
+  const form = new FormData()
+  form.append('file', video, video.type === 'video/mp4' ? 'recording.mp4' : 'recording.webm')
+
+  return apiRequest<{ id: number }>(`/sessions/${sessionId}/recording`, {
+    method: 'POST',
+    body: form,
+    token,
+  })
+}

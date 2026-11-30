@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { startExam, submitExam, type StartedExam } from '../../api/student.ts'
+import { startExam, submitExam, uploadRecording, type StartedExam } from '../../api/student.ts'
 import { useAuth } from '../../auth/AuthContext.tsx'
 import Alert from '../../components/ui/Alert.tsx'
 import AppShell from '../../components/ui/AppShell.tsx'
@@ -9,6 +9,7 @@ import PageHeader from '../../components/ui/PageHeader.tsx'
 import PrimaryButton from '../../components/ui/PrimaryButton.tsx'
 import SecondaryButton from '../../components/ui/SecondaryButton.tsx'
 import Spinner from '../../components/ui/Spinner.tsx'
+import { startRecording, type ExamRecorder } from '../../cv/examRecorder.ts'
 import GazeMonitor from '../../cv/GazeMonitor.tsx'
 import { formatRemaining } from '../../utils/datetime.ts'
 
@@ -26,9 +27,35 @@ export default function TakeExamPage() {
   const [gazeError, setGazeError] = useState<string | null>(null)
   const [confirming, setConfirming] = useState(false)
   const [now, setNow] = useState(() => new Date())
+  const [recordingNotice, setRecordingNotice] = useState<string | null>(null)
+  const recorderRef = useRef<ExamRecorder | null>(null)
+  const uploadRef = useRef<Promise<boolean> | null>(null)
 
   // A stable callback keeps the gaze monitor from restarting when the timer ticks.
   const handleGazeError = useCallback((message: string) => setGazeError(message), [])
+
+  function handleStream(stream: MediaStream) {
+    if (!exam || uploadRef.current) return
+
+    const secondsLeft = (new Date(exam.ends_at).getTime() - Date.now()) / 1000
+    recorderRef.current = startRecording(stream, secondsLeft)
+    if (!recorderRef.current) setRecordingNotice("This browser can't record the camera.")
+  }
+
+  // Submitting and running out of time can both ask for this; it only uploads once.
+  function saveRecording(token: string, sessionId: number): Promise<boolean> {
+    uploadRef.current ??= (async () => {
+      try {
+        const video = await recorderRef.current?.stop()
+        if (!video) return false
+        await uploadRecording(token, sessionId, video)
+        return true
+      } catch {
+        return false
+      }
+    })()
+    return uploadRef.current
+  }
 
   useEffect(() => {
     if (!session || !Number.isInteger(examId)) {
@@ -65,6 +92,15 @@ export default function TakeExamPage() {
 
   const expired = exam ? now.getTime() >= new Date(exam.ends_at).getTime() : false
 
+  // An exam that runs out of time can't be submitted, but its recording is still saved.
+  useEffect(() => {
+    if (!expired || !session || !exam) return
+
+    saveRecording(session.token, exam.session_id).then((saved) =>
+      setRecordingNotice(saved ? 'Your camera recording was saved.' : 'Your camera recording could not be saved.'),
+    )
+  }, [expired])
+
   async function handleSubmit() {
     if (!session || !exam) return
 
@@ -73,7 +109,10 @@ export default function TakeExamPage() {
     setIsSubmitting(true)
     try {
       await submitExam(session.token, examId, answers)
-      navigate('/student', { state: { notice: `${exam.title} submitted.` } })
+      // Answers go first, so a slow video upload can't make them miss the deadline.
+      const saved = await saveRecording(session.token, exam.session_id)
+      const warning = saved ? '' : ' Your camera recording could not be saved, so tell your teacher.'
+      navigate('/student', { state: { notice: `${exam.title} submitted.${warning}` } })
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not submit the exam.')
     } finally {
@@ -97,6 +136,7 @@ export default function TakeExamPage() {
 
       {error && <Alert role="alert">{error}</Alert>}
       {gazeError && <Alert role="alert">{gazeError}</Alert>}
+      {recordingNotice && <Alert role="alert">{recordingNotice}</Alert>}
       {expired && (
         <Alert role="alert">Time is up. The exam has closed and answers can no longer be submitted.</Alert>
       )}
@@ -164,13 +204,16 @@ export default function TakeExamPage() {
             <div>
               <h2 className="text-[17px] font-semibold text-black">Gaze monitoring</h2>
               <p className="mt-1 text-[13px] leading-relaxed text-neutral-500">
-                Your camera stays on this device. Looking away or leaving the frame may be flagged to your teacher.
+                Your camera is recorded without sound, and the video is uploaded for your teacher when you submit
+                or time runs out. Stay on this page until then: leaving or refreshing loses what was recorded.
+                Looking away or leaving the frame may be flagged to your teacher.
               </p>
             </div>
             <GazeMonitor
               token={session.token}
               examSessionId={exam.session_id}
               onError={handleGazeError}
+              onStream={handleStream}
             />
           </Card>
 
@@ -196,6 +239,8 @@ export default function TakeExamPage() {
               type="button"
               onClick={() => setConfirming(true)}
               disabled={expired}
+              loading={isSubmitting}
+              loadingText="Submitting and saving recording..."
               className="sm:w-auto sm:px-8"
             >
               Submit exam
