@@ -1,23 +1,64 @@
 // Tests for the login page. Run them with: npm test
 //
-// These tests never talk to the real backend. Instead, we replace the
-// browser's fetch() with a fake version that returns whatever response
-// each test needs (success, wrong password, etc.).
+// These tests never talk to the real backend. They replace fetch() with a fake
+// that answers /auth/login and /users/me, then check where the user lands.
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it, vi } from 'vitest'
+import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { AuthProvider } from '../auth/AuthContext.tsx'
 import LoginPage from './LoginPage.tsx'
 
-// Swaps fetch() for a fake that always answers with this status code and body.
-// Returns the fake so a test can check what was sent to it.
-function mockFetch(status: number, body: object = {}) {
-  const fakeFetch = vi.fn().mockResolvedValue(new Response(JSON.stringify(body), { status }))
+type MockOptions = { loginStatus?: number; role?: string }
+
+function mockFetch(options: MockOptions = {}) {
+  const fakeFetch = vi.fn((url: string, _init?: RequestInit) => {
+    if (url.endsWith('/auth/login')) {
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({ access_token: 'fake-token', token_type: 'bearer' }),
+          { status: options.loginStatus ?? 200 },
+        ),
+      )
+    }
+
+    if (url.endsWith('/users/me')) {
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            id: 1,
+            username: 'albert',
+            email: 'albert@ufl.edu',
+            role: options.role ?? 'student',
+            is_verified: true,
+          }),
+          { status: 200 },
+        ),
+      )
+    }
+
+    return Promise.resolve(new Response('{}', { status: 404 }))
+  })
+
   vi.stubGlobal('fetch', fakeFetch)
   return fakeFetch
 }
 
-// Fills in the form and clicks "Sign In" the same way a real user would.
-async function signIn(email: string, password: string) {
+function renderLogin(initialEntry: string | { pathname: string; state: object } = '/login') {
+  return render(
+    <MemoryRouter initialEntries={[initialEntry]}>
+      <AuthProvider>
+        <Routes>
+          <Route path="/login" element={<LoginPage />} />
+          <Route path="/student" element={<p>Student home</p>} />
+          <Route path="/teacher" element={<p>Teacher home</p>} />
+        </Routes>
+      </AuthProvider>
+    </MemoryRouter>,
+  )
+}
+
+async function signIn(email = 'Albert@ufl.edu', password = 'password123') {
   const user = userEvent.setup()
   await user.type(screen.getByLabelText('Email'), email)
   await user.type(screen.getByLabelText('Password'), password)
@@ -25,26 +66,38 @@ async function signIn(email: string, password: string) {
 }
 
 describe('LoginPage', () => {
-  it('sends the email and password to the backend and shows a success message', async () => {
-    const fakeFetch = mockFetch(200, { access_token: 'fake-token', token_type: 'bearer' })
-    render(<LoginPage />)
+  beforeEach(() => sessionStorage.clear())
 
-    await signIn('Albert@ufl.edu', 'password123')
+  it('sends the login request, loads the user, and opens the student screen', async () => {
+    const fakeFetch = mockFetch()
+    renderLogin()
 
-    // findBy... waits for the message to appear, since login happens asynchronously.
-    expect(await screen.findByRole('status')).toHaveTextContent('Signed in as albert@ufl.edu')
+    await signIn()
 
-    // Check that the request matches what the backend's /auth/login expects:
-    // a POST with form data, where the email goes in the "username" field.
-    const [url, options] = fakeFetch.mock.calls[0]
-    expect(url).toMatch(/\/auth\/login$/)
-    expect(options.method).toBe('POST')
-    expect(options.body.toString()).toBe('username=albert%40ufl.edu&password=password123')
+    expect(await screen.findByText('Student home')).toBeInTheDocument()
+
+    const [loginUrl, loginOptions] = fakeFetch.mock.calls[0]
+    expect(loginUrl).toMatch(/\/auth\/login$/)
+    expect(loginOptions?.method).toBe('POST')
+    expect((loginOptions?.body as URLSearchParams).toString()).toBe(
+      'username=albert%40ufl.edu&password=password123',
+    )
+    expect(fakeFetch.mock.calls[1][0]).toMatch(/\/users\/me$/)
+    expect(sessionStorage.getItem('cheatpeeper.token')).toBe('fake-token')
+  })
+
+  it('opens the teacher screen when the user role is teacher', async () => {
+    mockFetch({ role: 'teacher' })
+    renderLogin()
+
+    await signIn()
+
+    expect(await screen.findByText('Teacher home')).toBeInTheDocument()
   })
 
   it('rejects emails that are not @ufl.edu without contacting the backend', async () => {
-    const fakeFetch = mockFetch(200)
-    render(<LoginPage />)
+    const fakeFetch = mockFetch()
+    renderLogin()
 
     await signIn('albert@gmail.com', 'password123')
 
@@ -53,8 +106,8 @@ describe('LoginPage', () => {
   })
 
   it('shows an error when the email or password is wrong (401)', async () => {
-    mockFetch(401, { detail: 'Incorrect username or password' })
-    render(<LoginPage />)
+    mockFetch({ loginStatus: 401 })
+    renderLogin()
 
     await signIn('albert@ufl.edu', 'wrong-password')
 
@@ -62,18 +115,19 @@ describe('LoginPage', () => {
   })
 
   it('asks the user to verify their email when the account is not verified (403)', async () => {
-    mockFetch(403, { detail: 'Email not verified' })
-    render(<LoginPage />)
+    mockFetch({ loginStatus: 403 })
+    renderLogin()
 
     await signIn('albert@ufl.edu', 'password123')
 
-    expect(await screen.findByRole('alert')).toHaveTextContent('Please verify your email before signing in.')
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Please verify your email before signing in.',
+    )
   })
 
   it('shows a message when the server cannot be reached', async () => {
-    // A rejected fetch is what happens when the backend isn't running.
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('Failed to fetch')))
-    render(<LoginPage />)
+    renderLogin()
 
     await signIn('albert@ufl.edu', 'password123')
 
@@ -82,10 +136,10 @@ describe('LoginPage', () => {
 
   it('shows and hides the password', async () => {
     const user = userEvent.setup()
-    render(<LoginPage />)
+    mockFetch()
+    renderLogin()
     const passwordBox = screen.getByLabelText('Password')
 
-    // Hidden (dots) by default
     expect(passwordBox).toHaveAttribute('type', 'password')
 
     await user.click(screen.getByRole('button', { name: 'Show password' }))
@@ -93,5 +147,11 @@ describe('LoginPage', () => {
 
     await user.click(screen.getByRole('button', { name: 'Hide password' }))
     expect(passwordBox).toHaveAttribute('type', 'password')
+  })
+
+  it('shows a confirmation after the email was verified', () => {
+    renderLogin({ pathname: '/login', state: { verifiedEmail: 'albert@ufl.edu' } })
+
+    expect(screen.getByRole('status')).toHaveTextContent('Email verified. Sign in to continue.')
   })
 })
