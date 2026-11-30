@@ -16,7 +16,7 @@ import make_teacher
 import upgrade_gaze_flags
 from database import SessionLocal, engine
 from main import app
-from models import Base, ExamSession, User
+from models import Alert, Base, ExamSession, GazeFlag, User
 
 client = TestClient(app)
 
@@ -686,3 +686,65 @@ def test_upgrade_adds_received_at_and_keeps_flags():
     with engine.connect() as connection:
         rows = connection.execute(text("SELECT direction, received_at FROM gaze_flags")).all()
     assert [tuple(row) for row in rows] == [("left", None)]
+
+
+# a student in the middle of an exam; returns (teacher, student, exam id, session id)
+def exam_in_progress():
+    teacher, student, exam_id = assigned_student()
+    return teacher, student, exam_id, start(student, exam_id).json()["session_id"]
+
+
+def send_flags(student, session_id, count):
+    for _ in range(count):
+        assert send_flag(student, session_id).status_code == 201
+
+
+def alert_counts():
+    with SessionLocal() as db:
+        return [alert.flag_count for alert in db.query(Alert).order_by(Alert.id)]
+
+
+# pretends everything so far happened this long ago
+def age_flags_and_alerts(age):
+    with SessionLocal() as db:
+        for flag in db.query(GazeFlag):
+            flag.received_at -= age
+        for alert in db.query(Alert):
+            alert.created_at -= age
+        db.commit()
+
+
+@pytest.mark.parametrize("flags, expected", [(2, []), (3, [3]), (5, [3]), (6, [3, 3])])
+def test_alert_is_raised_for_every_three_flags(flags, expected):
+    _, student, _, session_id = exam_in_progress()
+    send_flags(student, session_id, flags)
+    assert alert_counts() == expected
+
+
+def test_old_flags_do_not_count_toward_an_alert():
+    _, student, _, session_id = exam_in_progress()
+    send_flags(student, session_id, 2)
+    age_flags_and_alerts(timedelta(minutes=6))
+
+    send_flags(student, session_id, 1)
+    assert alert_counts() == []
+
+
+def test_browser_time_cannot_prevent_an_alert():
+    _, student, _, session_id = exam_in_progress()
+
+    # claims the flags are hours apart
+    for hour in range(3):
+        flag = {**FLAG, "exam_session_id": session_id, "flagged_at": f"2020-01-01T0{hour}:00:00Z"}
+        assert client.post("/gaze/flag", json=flag, headers=student).status_code == 201
+
+    assert alert_counts() == [3]
+
+
+def test_rejected_flags_do_not_raise_alerts():
+    _, student, exam_id, session_id = exam_in_progress()
+    send_flags(student, session_id, 2)
+    submit(student, exam_id, [1, 0])
+
+    assert send_flag(student, session_id).status_code == 409
+    assert alert_counts() == []

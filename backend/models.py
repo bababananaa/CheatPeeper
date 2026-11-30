@@ -72,3 +72,14 @@ class ExamSession(Base):
     submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     answers: Mapped[list[int | None] | None] = mapped_column(JSON)
     score: Mapped[int | None] = mapped_column(Integer)
+
+
+# raised when a session collects several gaze flags close together; see alerts.py
+# it means "worth a look by the teacher", not that the student cheated
+class Alert(Base):
+    __tablename__ = "alerts"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    exam_session_id: Mapped[int] = mapped_column(Integer, ForeignKey("exam_sessions.id"))
+    flag_count: Mapped[int] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

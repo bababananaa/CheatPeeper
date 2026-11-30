@@ -29,8 +29,9 @@ def check_exam_is_open(exam: Exam) -> None:
 
 
 # used for gaze flags: the session must be this user's, started, unsubmitted and still open
+# the session stays locked until the caller commits, so flags are handled one at a time
 def require_open_session(db: Session, session_id: int, user: User) -> None:
-    session = db.get(ExamSession, session_id)
+    session = db.get(ExamSession, session_id, with_for_update=True)
 
     if session is None or session.student_id != user.id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Exam session not found")

@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
 
 import mailer
+from alerts import check_for_alert
 from auth import (
     authenticate_user,
     check_verification_code,
@@ -178,5 +179,6 @@ def create_gaze_flag(data: GazeFlagCreate, current_user: User = Depends(get_curr
 
     flag = GazeFlag(user_id=current_user.id, **data.model_dump())
     db.add(flag)
+    check_for_alert(db, data.exam_session_id)
     db.commit()
     return {"detail": "ok"}
