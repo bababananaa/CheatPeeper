@@ -655,6 +655,9 @@ def test_result_detail_shows_answers_and_flags():
     assert detail["answers"] == [1, None]
     assert detail["score"] == 1
     assert detail["questions"] == EXAM["questions"]
+    # the server stamps its own time, whatever the browser claimed
+    received = datetime.fromisoformat(detail["flags"][0]["received_at"])
+    assert datetime.now(timezone.utc) - received < timedelta(minutes=1)
     assert [(flag["direction"], flag["duration_ms"]) for flag in detail["flags"]] == [("left", 2000)]
 
 
@@ -668,3 +671,18 @@ def test_result_detail_is_only_for_the_exams_teacher():
 def test_result_detail_requires_an_assigned_student(student_id):
     teacher, _, exam_id = assigned_student()
     assert get_detail(teacher, exam_id, student_id).status_code == 404
+
+
+def test_upgrade_adds_received_at_and_keeps_flags():
+    _, student, exam_id = assigned_student()
+    send_flag(student, start(student, exam_id).json()["session_id"])
+
+    with engine.begin() as connection:
+        connection.execute(text("ALTER TABLE gaze_flags DROP COLUMN received_at"))
+
+    assert "received_at" in upgrade_gaze_flags.upgrade(engine)
+    assert "up to date" in upgrade_gaze_flags.upgrade(engine)
+
+    with engine.connect() as connection:
+        rows = connection.execute(text("SELECT direction, received_at FROM gaze_flags")).all()
+    assert [tuple(row) for row in rows] == [("left", None)]

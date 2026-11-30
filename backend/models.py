@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timezone
 
 from sqlalchemy import JSON, Boolean, DateTime, String, Integer, ForeignKey, Text, UniqueConstraint
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
@@ -31,7 +31,11 @@ class GazeFlag(Base):
     exam_session_id: Mapped[int]      = mapped_column(Integer, ForeignKey("exam_sessions.id"))
     direction:       Mapped[str]      = mapped_column(String(20))
     duration_ms:     Mapped[int]      = mapped_column(Integer)
-    flagged_at:      Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    flagged_at:      Mapped[datetime] = mapped_column(DateTime(timezone=True))  # student's clock
+    # server's clock, so a student can't fake it; null only for flags saved before this column existed
+    received_at:     Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)
+    )
 
 
 class Exam(Base):

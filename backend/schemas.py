@@ -177,6 +177,7 @@ class FlagResult(BaseModel):
     direction: str
     duration_ms: int
     flagged_at: UtcOutput  # from the student's browser
+    received_at: UtcOutput | None  # from the server
 
     model_config = ConfigDict(from_attributes=True)
 
