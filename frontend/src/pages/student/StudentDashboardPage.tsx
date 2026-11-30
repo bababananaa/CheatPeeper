@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { useLocation } from 'react-router-dom'
 import { listMyExams, type StudentExam, type StudentExamStatus } from '../../api/student.ts'
 import { useAuth } from '../../auth/AuthContext.tsx'
 import Alert from '../../components/ui/Alert.tsx'
@@ -25,6 +26,8 @@ const statusTones = {
 
 export default function StudentDashboardPage() {
   const { session } = useAuth()
+  const location = useLocation()
+  const notice = (location.state as { notice?: string } | null)?.notice
   const [exams, setExams] = useState<StudentExam[]>([])
   const [isLoading, setIsLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -56,6 +59,7 @@ export default function StudentDashboardPage() {
       <PageHeader title="My exams" subtitle="Exams your teacher assigned to you" />
 
       {error && <Alert role="alert">{error}</Alert>}
+      {notice && <Alert tone="success">{notice}</Alert>}
 
       {isLoading ? (
         <Card className="flex items-center justify-center gap-3 p-8 text-[15px] text-neutral-500" role="status">

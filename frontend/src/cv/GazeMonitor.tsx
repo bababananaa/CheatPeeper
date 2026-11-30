@@ -13,11 +13,12 @@ interface Props {
   token: string
   examSessionId: number
   onError?: (message: string) => void
+  onStream?: (stream: MediaStream) => void
 }
 
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000'
 
-export default function GazeMonitor({ token, examSessionId, onError }: Props) {
+export default function GazeMonitor({ token, examSessionId, onError, onStream }: Props) {
   const videoRef  = useRef<HTMLVideoElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
 
@@ -25,6 +26,8 @@ export default function GazeMonitor({ token, examSessionId, onError }: Props) {
   // doesn't tear down and restart the camera.
   const onErrorRef = useRef(onError)
   onErrorRef.current = onError
+  const onStreamRef = useRef(onStream)
+  onStreamRef.current = onStream
 
   useEffect(() => {
     let landmarker: FaceLandmarker | undefined
@@ -32,6 +35,7 @@ export default function GazeMonitor({ token, examSessionId, onError }: Props) {
     let raf = 0
     let awayStart: number | null = null
     let flagged = false
+    let cancelled = false
 
     async function init() {
       const vision = await FilesetResolver.forVisionTasks(
@@ -48,6 +52,12 @@ export default function GazeMonitor({ token, examSessionId, onError }: Props) {
       })
 
       stream = await navigator.mediaDevices.getUserMedia({ video: { width: 1280, height: 720 } })
+      // The screen may have closed while the model or camera was still loading.
+      if (cancelled) {
+        stream.getTracks().forEach((track) => track.stop())
+        return
+      }
+      onStreamRef.current?.(stream)
       const video  = videoRef.current!
       video.srcObject = stream
       await video.play()
@@ -126,6 +136,7 @@ export default function GazeMonitor({ token, examSessionId, onError }: Props) {
     })
 
     return () => {
+      cancelled = true
       cancelAnimationFrame(raf)
       landmarker?.close()
       stream?.getTracks().forEach((track) => track.stop())
