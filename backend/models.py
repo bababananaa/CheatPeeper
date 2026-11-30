@@ -28,7 +28,7 @@ class GazeFlag(Base):
     __tablename__ = "gaze_flags"
     id:              Mapped[int]      = mapped_column(Integer, primary_key=True)
     user_id:         Mapped[int]      = mapped_column(Integer, ForeignKey("users.id"))
-    exam_session_id: Mapped[str]      = mapped_column(String(100))
+    exam_session_id: Mapped[int]      = mapped_column(Integer, ForeignKey("exam_sessions.id"))
     direction:       Mapped[str]      = mapped_column(String(20))
     duration_ms:     Mapped[int]      = mapped_column(Integer)
     flagged_at:      Mapped[datetime] = mapped_column(DateTime(timezone=True))

@@ -9,9 +9,11 @@ os.environ["JWT_SECRET_KEY"] = "test-secret-key-that-is-long-enough-for-hs256"
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import text
 
 import mailer
 import make_teacher
+import upgrade_gaze_flags
 from database import SessionLocal, engine
 from main import app
 from models import Base, ExamSession, User
@@ -172,20 +174,15 @@ def test_make_teacher_rejects_unknown_email():
 
 
 FLAG = {
-    "exam_session_id": "exam-1",
+    "exam_session_id": 1,
     "direction": "left",
     "duration_ms": 2000,
     "flagged_at": "2026-01-01T12:00:00.000Z",
 }
 
 
-def test_create_gaze_flag():
-    response = client.post("/gaze/flag", json=FLAG, headers=auth_header())
-    assert response.status_code == 201
-
-
 @pytest.mark.parametrize("field, value", [
-    ("exam_session_id", ""),
+    ("exam_session_id", "exam-1"),
     ("direction", "center"),
     ("duration_ms", -1),
     ("flagged_at", "2026-01-01T12:00:00"),
@@ -288,13 +285,6 @@ def teacher_with_exam():
     return headers, exam_id
 
 
-# stands in for the student start route, which comes in part 2
-def mark_started():
-    with SessionLocal() as db:
-        db.query(ExamSession).update({"started_at": datetime.now(timezone.utc)})
-        db.commit()
-
-
 def test_teacher_can_create_and_view_exam():
     headers, exam_id = teacher_with_exam()
     exam = client.get(f"/exams/{exam_id}", headers=headers).json()
@@ -362,19 +352,17 @@ def test_teacher_can_edit_exam_before_anyone_starts():
 
 
 def test_questions_lock_once_a_student_starts():
-    headers, exam_id = teacher_with_exam()
-    other_header()
-    client.post(f"/exams/{exam_id}/students", json={"email": OTHER_USER["email"]}, headers=headers)
-    mark_started()
+    headers, student, exam_id = assigned_student()
+    assert client.post(f"/my/exams/{exam_id}/start", headers=student).status_code == 200
 
-    changed = {**EXAM, "title": "Changed", "questions": NEW_QUESTIONS}
+    changed = {**open_exam(), "title": "Changed", "questions": NEW_QUESTIONS}
     assert client.put(f"/exams/{exam_id}", json=changed, headers=headers).status_code == 409
     exam = client.get(f"/exams/{exam_id}", headers=headers).json()
     assert exam["title"] == "Midterm"  # a rejected edit changes nothing
     assert exam["questions"] == EXAM["questions"]
 
     # times can still change, e.g. to give more time
-    extended = {**EXAM, "ends_at": "2026-01-01T11:00:00-05:00"}
+    extended = open_exam(ends_in=timedelta(hours=2))
     assert client.put(f"/exams/{exam_id}", json=extended, headers=headers).status_code == 200
 
 
@@ -398,3 +386,218 @@ def test_only_verified_students_can_be_assigned(email):
     client.post("/users", json=OTHER_USER)
     response = client.post(f"/exams/{exam_id}/students", json={"email": email}, headers=headers)
     assert response.status_code == 404
+
+
+# EXAM with times relative to now, so students can take it
+def open_exam(starts_in=timedelta(hours=-1), ends_in=timedelta(hours=1)):
+    now = datetime.now(timezone.utc)
+    return {**EXAM, "starts_at": (now + starts_in).isoformat(), "ends_at": (now + ends_in).isoformat()}
+
+
+# a teacher with an open exam and one assigned student; returns (teacher, student, exam id)
+def assigned_student(**times):
+    teacher = teacher_header()
+    exam_id = client.post("/exams", json=open_exam(**times), headers=teacher).json()["id"]
+    student = other_header()
+    client.post(f"/exams/{exam_id}/students", json={"email": OTHER_USER["email"]}, headers=teacher)
+    return teacher, student, exam_id
+
+
+# changes the exam's times through the teacher route
+def move_exam(teacher, exam_id, **times):
+    response = client.put(f"/exams/{exam_id}", json=open_exam(**times), headers=teacher)
+    assert response.status_code == 200
+
+
+def start(student, exam_id):
+    return client.post(f"/my/exams/{exam_id}/start", headers=student)
+
+
+def submit(student, exam_id, answers):
+    return client.post(f"/my/exams/{exam_id}/submit", json={"answers": answers}, headers=student)
+
+
+def send_flag(headers, session_id):
+    return client.post("/gaze/flag", json={**FLAG, "exam_session_id": session_id}, headers=headers)
+
+
+def saved_session():
+    with SessionLocal() as db:
+        return db.query(ExamSession).one()
+
+
+NOT_OPEN_YET = {"starts_in": timedelta(hours=1), "ends_in": timedelta(hours=2)}
+CLOSED = {"starts_in": timedelta(hours=-2), "ends_in": timedelta(hours=-1)}
+
+
+def test_student_sees_only_assigned_exams():
+    teacher, student, exam_id = assigned_student()
+    client.post("/exams", json=open_exam(), headers=teacher)  # not assigned to anyone
+
+    exams = client.get("/my/exams", headers=student).json()
+    assert [(exam["id"], exam["status"]) for exam in exams] == [(exam_id, "not_started")]
+    assert "questions" not in exams[0]
+
+
+@pytest.mark.parametrize("method, path, body", [
+    ("GET", "/my/exams", None),
+    ("POST", "/my/exams/1/start", None),
+    ("POST", "/my/exams/1/submit", {"answers": []}),
+])
+def test_taking_routes_are_student_only(method, path, body):
+    assert client.request(method, path, json=body).status_code == 401
+    assert client.request(method, path, json=body, headers=teacher_header()).status_code == 403
+
+
+@pytest.mark.parametrize("exam_id", [1, 999])
+def test_unassigned_student_cannot_start_or_submit(exam_id):
+    teacher_with_exam()
+    outsider = other_header()
+    assert start(outsider, exam_id).status_code == 404
+    assert submit(outsider, exam_id, [1, 0]).status_code == 404
+
+
+def test_start_returns_questions_without_correct_answers():
+    _, student, exam_id = assigned_student()
+    response = start(student, exam_id)
+
+    assert response.status_code == 200
+    assert response.json()["questions"] == [
+        {"text": q["text"], "choices": q["choices"]} for q in EXAM["questions"]
+    ]
+    assert "correct_choice" not in response.text
+    assert client.get("/my/exams", headers=student).json()[0]["status"] == "in_progress"
+
+
+def test_starting_again_keeps_the_same_session():
+    _, student, exam_id = assigned_student()
+    first = start(student, exam_id).json()
+    started_at = saved_session().started_at
+
+    assert start(student, exam_id).json() == first
+    assert saved_session().started_at == started_at
+
+
+@pytest.mark.parametrize("times", [NOT_OPEN_YET, CLOSED])
+def test_cannot_start_outside_the_exam_times(times):
+    _, student, exam_id = assigned_student(**times)
+    assert start(student, exam_id).status_code == 409
+    assert saved_session().started_at is None
+
+
+@pytest.mark.parametrize("answers, score", [
+    ([1, 0], 2),
+    ([1, 1], 1),
+    ([0, None], 0),
+])
+def test_submit_saves_answers_and_score_without_showing_it(answers, score):
+    _, student, exam_id = assigned_student()
+    start(student, exam_id)
+    response = submit(student, exam_id, answers)
+
+    assert response.status_code == 200
+    assert response.json() == {"detail": "Exam submitted"}
+    session = saved_session()
+    assert (session.answers, session.score) == (answers, score)
+    assert session.submitted_at is not None
+    assert client.get("/my/exams", headers=student).json()[0]["status"] == "submitted"
+
+
+@pytest.mark.parametrize("answers", [
+    [1],
+    [1, 0, 0],
+    [2, 0],
+    [-1, 0],
+    ["1", 0],
+    [True, 0],
+])
+def test_bad_answers_are_rejected_and_can_be_retried(answers):
+    _, student, exam_id = assigned_student()
+    start(student, exam_id)
+
+    assert submit(student, exam_id, answers).status_code == 422
+    assert saved_session().submitted_at is None
+    assert submit(student, exam_id, [1, 0]).status_code == 200
+
+
+def test_cannot_submit_before_starting():
+    _, student, exam_id = assigned_student()
+    assert submit(student, exam_id, [1, 0]).status_code == 409
+
+
+def test_only_one_attempt():
+    _, student, exam_id = assigned_student()
+    start(student, exam_id)
+    submit(student, exam_id, [1, 0])
+
+    assert submit(student, exam_id, [0, 0]).status_code == 409
+    assert start(student, exam_id).status_code == 409
+    assert saved_session().score == 2
+
+
+def test_cannot_submit_after_exam_closes():
+    teacher, student, exam_id = assigned_student()
+    start(student, exam_id)
+    move_exam(teacher, exam_id, **CLOSED)
+
+    assert submit(student, exam_id, [1, 0]).status_code == 409
+    assert start(student, exam_id).status_code == 409
+    assert saved_session().submitted_at is None
+
+
+def test_gaze_flag_is_saved_for_own_session_in_progress():
+    _, student, exam_id = assigned_student()
+    session_id = start(student, exam_id).json()["session_id"]
+
+    assert send_flag(student, session_id).status_code == 201
+    # the current frontend sends the id as a string
+    assert send_flag(student, str(session_id)).status_code == 201
+
+
+def test_gaze_flag_rejects_missing_or_someone_elses_session():
+    teacher, student, exam_id = assigned_student()
+    session_id = start(student, exam_id).json()["session_id"]
+
+    assert send_flag(student, 999).status_code == 404
+    assert send_flag(teacher, session_id).status_code == 404
+
+
+@pytest.mark.parametrize("state", ["not_started", "submitted", "closed"])
+def test_gaze_flag_requires_session_in_progress(state):
+    teacher, student, exam_id = assigned_student()
+
+    if state != "not_started":
+        start(student, exam_id)
+    if state == "submitted":
+        submit(student, exam_id, [1, 0])
+    if state == "closed":
+        move_exam(teacher, exam_id, **CLOSED)
+
+    assert send_flag(student, saved_session().id).status_code == 409
+
+
+def test_upgrade_keeps_old_gaze_flags():
+    # recreate gaze_flags the way it used to look, with one old row in it
+    with engine.begin() as connection:
+        connection.execute(text("DROP TABLE gaze_flags"))
+        connection.execute(text(
+            "CREATE TABLE gaze_flags (id INTEGER PRIMARY KEY, exam_session_id VARCHAR(100))"
+        ))
+        connection.execute(text("INSERT INTO gaze_flags VALUES (1, 'exam-1')"))
+
+    try:
+        assert "gaze_flags_old" in upgrade_gaze_flags.upgrade(engine)
+        assert "up to date" in upgrade_gaze_flags.upgrade(engine)  # safe to run twice
+
+        with engine.connect() as connection:
+            old = connection.execute(text("SELECT exam_session_id FROM gaze_flags_old")).scalars().all()
+        assert old == ["exam-1"]
+
+        # the new table works
+        _, student, exam_id = assigned_student()
+        session_id = start(student, exam_id).json()["session_id"]
+        assert send_flag(student, session_id).status_code == 201
+    finally:
+        with engine.begin() as connection:
+            connection.execute(text("DROP TABLE IF EXISTS gaze_flags_old"))
+

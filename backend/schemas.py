@@ -8,6 +8,7 @@ from pydantic import (
     ConfigDict,
     EmailStr,
     Field,
+    StrictInt,
     StringConstraints,
     model_validator,
 )
@@ -55,7 +56,7 @@ class ResendCode(BaseModel):
 
 
 class GazeFlagCreate(BaseModel):
-    exam_session_id: str = Field(min_length=1, max_length=100)
+    exam_session_id: int
     direction: Literal["left", "right", "down", "away"]
     duration_ms: int = Field(ge=0)
     flagged_at: AwareDatetime
@@ -132,3 +133,26 @@ class AssignedStudent(BaseModel):
 
     model_config = ConfigDict(from_attributes=True)
 
+# an assigned exam as the student sees it in their list; no questions yet
+class StudentExam(ExamSummary):
+    status: Literal["not_started", "in_progress", "submitted"]
+
+
+# deliberately has no correct_choice, so the answers are never sent to students
+class StudentQuestion(BaseModel):
+    text: str
+    choices: list[str]
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class StartedExam(BaseModel):
+    session_id: int  # send this as exam_session_id with gaze flags
+    title: str
+    ends_at: UtcOutput
+    questions: list[StudentQuestion]
+
+
+# one entry per question, in order: the position of the chosen choice, or null if skipped
+class SubmitAnswers(BaseModel):
+    answers: list[StrictInt | None]
