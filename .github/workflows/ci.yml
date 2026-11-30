@@ -11,5 +11,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - name: Placeholder
-        run: echo "CI is set up. Add build and test steps here."
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+          cache: pip
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt
+      # tests use a temporary SQLite database, so no .env or Postgres is needed
+      - name: Run backend tests
+        working-directory: backend
+        run: python -m pytest -v
