@@ -100,3 +100,15 @@ def get_current_user(
         raise credentials_exception
 
     return user
+
+
+# dependency for teacher-only routes
+def require_teacher(current_user: User = Depends(get_current_user)) -> User:
+    if current_user.role != "teacher":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Teachers only",
+        )
+
+    return current_user
+
