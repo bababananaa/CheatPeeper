@@ -60,6 +60,23 @@ def test_create_user():
     assert client.post("/users", json=USER).status_code == 201
 
 
+@pytest.mark.parametrize("email", [
+    "ava@gmail.com",
+    "ava@fakeufl.edu",
+    "ava@ufl.edu.example.com",
+    "ava@cise.ufl.edu",
+])
+def test_reject_non_ufl_email(email):
+    response = client.post("/users", json={**USER, "email": email})
+    assert response.status_code == 422
+
+
+def test_ufl_email_is_not_case_sensitive():
+    response = client.post("/users", json={**USER, "email": "AVA@UFL.EDU"})
+    assert response.status_code == 201
+    assert response.json()["email"] == "ava@ufl.edu"
+
+
 def test_verify_email():
     client.post("/users", json=USER)
     response = client.post("/auth/verify-email", json={"email": USER["email"], "code": sent_codes[USER["email"]]})
