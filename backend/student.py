@@ -41,6 +41,16 @@ def require_open_session(db: Session, session_id: int, user: User) -> None:
     check_exam_is_open(db.get(Exam, session.exam_id))
 
 
+def session_status(session: ExamSession) -> str:
+    if session.submitted_at is not None:
+        return "submitted"
+
+    if session.started_at is not None:
+        return "in_progress"
+
+    return "not_started"
+
+
 # locks both rows until we commit (Postgres only; SQLite ignores the locks):
 #  - the exam gets a shared lock, so students don't wait on each other,
 #    but a teacher can't change the questions while someone is starting
@@ -72,19 +82,12 @@ def list_my_exams(student: User = Depends(require_student), db: Session = Depend
     results = []
 
     for exam, session in db.execute(query):
-        if session.submitted_at is not None:
-            exam_status = "submitted"
-        elif session.started_at is not None:
-            exam_status = "in_progress"
-        else:
-            exam_status = "not_started"
-
         results.append(StudentExam(
             id=exam.id,
             title=exam.title,
             starts_at=exam.starts_at,
             ends_at=exam.ends_at,
-            status=exam_status,
+            status=session_status(session),
         ))
 
     return results

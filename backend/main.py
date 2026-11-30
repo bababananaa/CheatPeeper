@@ -19,6 +19,7 @@ from auth import (
 from database import engine, get_db
 from exams import router as exams_router
 from models import User, GazeFlag
+from review import router as review_router
 from schemas import ResendCode, Token, UserCreate, UserResponse, VerifyEmail, GazeFlagCreate
 from security import hash_password
 from student import require_open_session, router as student_router
@@ -38,6 +39,7 @@ app.add_middleware(
 
 app.include_router(exams_router)
 app.include_router(student_router)
+app.include_router(review_router)
 
 @app.get("/")
 def home():

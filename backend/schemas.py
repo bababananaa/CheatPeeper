@@ -133,9 +133,12 @@ class AssignedStudent(BaseModel):
 
     model_config = ConfigDict(from_attributes=True)
 
+SessionStatus = Literal["not_started", "in_progress", "submitted"]
+
+
 # an assigned exam as the student sees it in their list; no questions yet
 class StudentExam(ExamSummary):
-    status: Literal["not_started", "in_progress", "submitted"]
+    status: SessionStatus
 
 
 # deliberately has no correct_choice, so the answers are never sent to students
@@ -156,3 +159,15 @@ class StartedExam(BaseModel):
 # one entry per question, in order: the position of the chosen choice, or null if skipped
 class SubmitAnswers(BaseModel):
     answers: list[StrictInt | None]
+
+# one assigned student's progress, for the exam's teacher
+class StudentResult(BaseModel):
+    student_id: int
+    username: str
+    email: EmailStr
+    status: SessionStatus
+    started_at: UtcOutput | None
+    submitted_at: UtcOutput | None
+    score: int | None  # null until submitted
+    question_count: int
+    flag_count: int

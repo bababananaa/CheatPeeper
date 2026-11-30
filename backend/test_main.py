@@ -601,3 +601,43 @@ def test_upgrade_keeps_old_gaze_flags():
         with engine.begin() as connection:
             connection.execute(text("DROP TABLE IF EXISTS gaze_flags_old"))
 
+
+def get_results(teacher, exam_id):
+    return client.get(f"/exams/{exam_id}/results", headers=teacher)
+
+
+def test_results_follow_the_students_progress():
+    teacher, student, exam_id = assigned_student()
+    result = get_results(teacher, exam_id).json()[0]
+    assert (result["email"], result["status"], result["score"]) == (OTHER_USER["email"], "not_started", None)
+    assert (result["question_count"], result["flag_count"]) == (2, 0)
+
+    session_id = start(student, exam_id).json()["session_id"]
+    send_flag(student, session_id)
+    result = get_results(teacher, exam_id).json()[0]
+    assert (result["status"], result["flag_count"]) == ("in_progress", 1)
+
+    submit(student, exam_id, [1, 1])
+    result = get_results(teacher, exam_id).json()[0]
+    assert (result["status"], result["score"]) == ("submitted", 1)
+    assert result["submitted_at"].endswith("Z")
+
+
+def test_students_cannot_see_results():
+    _, student, exam_id = assigned_student()
+    assert get_results(student, exam_id).status_code == 403
+    assert client.get(f"/exams/{exam_id}/results").status_code == 401
+
+
+# a second teacher, who doesn't own the exam
+def another_teacher():
+    user = {"username": "lee", "email": "lee@ufl.edu", "password": "password123"}
+    headers = other_header(user)
+    make_teacher.main([user["email"]])
+    return headers
+
+
+def test_other_teachers_cannot_see_results():
+    _, _, exam_id = assigned_student()
+    assert get_results(another_teacher(), exam_id).status_code == 404
+
