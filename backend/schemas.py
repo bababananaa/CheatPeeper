@@ -171,3 +171,18 @@ class StudentResult(BaseModel):
     score: int | None  # null until submitted
     question_count: int
     flag_count: int
+
+
+class FlagResult(BaseModel):
+    direction: str
+    duration_ms: int
+    flagged_at: UtcOutput  # from the student's browser
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+# everything about one student's attempt; includes correct answers, so teacher only
+class StudentResultDetail(StudentResult):
+    questions: list[QuestionData]
+    answers: list[int | None] | None  # null until submitted
+    flags: list[FlagResult]

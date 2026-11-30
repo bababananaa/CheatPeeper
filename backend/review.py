@@ -1,5 +1,5 @@
 # teacher routes for reviewing how students did
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -7,7 +7,7 @@ from auth import require_teacher
 from database import get_db
 from exams import get_own_exam
 from models import Exam, ExamSession, GazeFlag, User
-from schemas import StudentResult
+from schemas import StudentResult, StudentResultDetail
 from student import session_status
 
 router = APIRouter(prefix="/exams", tags=["review"])
@@ -39,3 +39,24 @@ def list_results(exam_id: int, teacher: User = Depends(require_teacher), db: Ses
         .order_by(User.email)
     )
     return [build_result(db, exam, session, student) for session, student in db.execute(query)]
+
+
+@router.get("/{exam_id}/results/{student_id}", response_model=StudentResultDetail)
+def get_result(exam_id: int, student_id: int, teacher: User = Depends(require_teacher), db: Session = Depends(get_db)):
+    exam = get_own_exam(db, exam_id, teacher)
+    query = select(ExamSession).where(ExamSession.exam_id == exam.id, ExamSession.student_id == student_id)
+    session = db.scalars(query).first()
+
+    if session is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Student isn't assigned to this exam")
+
+    flags = db.scalars(
+        select(GazeFlag).where(GazeFlag.exam_session_id == session.id).order_by(GazeFlag.id)
+    ).all()
+
+    return StudentResultDetail(
+        **build_result(db, exam, session, db.get(User, student_id)).model_dump(),
+        questions=exam.questions,
+        answers=session.answers,
+        flags=flags,
+    )

@@ -641,3 +641,30 @@ def test_other_teachers_cannot_see_results():
     _, _, exam_id = assigned_student()
     assert get_results(another_teacher(), exam_id).status_code == 404
 
+
+def get_detail(headers, exam_id, student_id=2):
+    return client.get(f"/exams/{exam_id}/results/{student_id}", headers=headers)
+
+
+def test_result_detail_shows_answers_and_flags():
+    teacher, student, exam_id = assigned_student()
+    send_flag(student, start(student, exam_id).json()["session_id"])
+    submit(student, exam_id, [1, None])
+
+    detail = get_detail(teacher, exam_id).json()
+    assert detail["answers"] == [1, None]
+    assert detail["score"] == 1
+    assert detail["questions"] == EXAM["questions"]
+    assert [(flag["direction"], flag["duration_ms"]) for flag in detail["flags"]] == [("left", 2000)]
+
+
+def test_result_detail_is_only_for_the_exams_teacher():
+    _, student, exam_id = assigned_student()
+    assert get_detail(student, exam_id).status_code == 403
+    assert get_detail(another_teacher(), exam_id).status_code == 404
+
+
+@pytest.mark.parametrize("student_id", [1, 999])
+def test_result_detail_requires_an_assigned_student(student_id):
+    teacher, _, exam_id = assigned_student()
+    assert get_detail(teacher, exam_id, student_id).status_code == 404
