@@ -15,3 +15,22 @@ export function formatExamWindow(startsAt: string, endsAt: string): string {
   const options: Intl.DateTimeFormatOptions = { dateStyle: 'medium', timeStyle: 'short' }
   return `${new Date(startsAt).toLocaleString(undefined, options)} – ${new Date(endsAt).toLocaleString(undefined, options)}`
 }
+
+export type ExamAvailability = 'upcoming' | 'open' | 'closed'
+
+export function examAvailability(
+  startsAt: string,
+  endsAt: string,
+  now: Date = new Date(),
+): ExamAvailability {
+  if (now < new Date(startsAt)) return 'upcoming'
+  if (now >= new Date(endsAt)) return 'closed'
+  return 'open'
+}
+
+export function formatRemaining(endsAt: string, now: Date = new Date()): string {
+  const remaining = Math.max(0, new Date(endsAt).getTime() - now.getTime())
+  const minutes = Math.floor(remaining / 60_000)
+  const seconds = Math.floor((remaining % 60_000) / 1000)
+  return `${minutes}:${String(seconds).padStart(2, '0')}`
+}
